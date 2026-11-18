@@ -64,6 +64,9 @@ deliberate grader tampering.
 
 Each task may set `command_timeout` (default 300 seconds) and `max_steps`
 (default 64). Commands are also bounded by the remaining `agent_timeout`.
+Setting `grade_unsubmitted` to `false` scores rollouts that end without a
+submission as `0.0` without running the verifier; by default, every rollout is
+graded.
 The harness returns a scalar `reward`, including `0.0` and an `error` when
 session execution or verification fails.
 

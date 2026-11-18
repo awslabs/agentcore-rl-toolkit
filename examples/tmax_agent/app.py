@@ -146,8 +146,9 @@ def rollout(task, payload, sandbox_client, sandbox, record):
             )
         except TimeoutError as exc:
             record.update(stop_reason="timeout", error=f"{type(exc).__name__}: {exc}")
-        reward, verifier = verify(sandbox, s3, bucket, task)
-        record.update(reward=reward, verifier=verifier)
+        if record.get("stop_reason") == "Submitted" or task.get("grade_unsubmitted", True):
+            reward, verifier = verify(sandbox, s3, bucket, task)
+            record.update(reward=reward, verifier=verifier)
     except Exception as exc:
         record["error"] = f"{type(exc).__name__}: {exc}"
         record["stop_reason"] = "timeout" if isinstance(exc, TimeoutError) else "error"
