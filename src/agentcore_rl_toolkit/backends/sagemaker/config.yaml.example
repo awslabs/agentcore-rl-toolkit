@@ -45,6 +45,9 @@ save_every: -1     # -1 = only at end
 save_weights_at_end: false
 train_op_timeout: 600.0  # seconds per forward_backward / optim_step / save
 
+# --- Budget (train_grpo.py only) ---
+# max_budget_usd: 25.0   # checkpoint and stop once BillableTokenUsage at list price reaches this; omit to disable
+
 # --- Rollout ---
 max_rollout_time: 1800.0
 acr_tps_limit: 5
