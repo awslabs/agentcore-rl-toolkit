@@ -120,6 +120,13 @@ model = OpenAIModel(
 The `"EMPTY"` fallback supports local evaluation and unauthenticated inference
 endpoints.
 
+Set `rollout_record_dir` in the agent loop config to write one JSON line per rollout
+(training step, the row's `uid` and `task_id`, the agent's result, reward, error,
+turns, seconds) before group filtering, so every rollout of every task is kept.
+With `rollout_record_trajectories: true` as well, each rollout's full trajectory (its
+trace records' tokens decoded, with the number of trained tokens) goes to a second
+file, `*.trajectories.jsonl`, keyed by the same `session_id`.
+
 ## Install
 
 From a checkout of this repo:

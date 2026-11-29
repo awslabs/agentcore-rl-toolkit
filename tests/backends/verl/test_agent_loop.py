@@ -4,6 +4,7 @@ paths. The loop is constructed through verl's own ``AgentLoopBase`` against a li
 faked."""
 
 import asyncio
+import json
 import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -421,3 +422,38 @@ async def test_reward_extra_info_keys_are_stable_across_loop_instances():
         "agent_reward": 0.0,
     }
     assert set(successful) == set(failed)
+
+
+async def test_rollout_record_written_per_rollout(tmp_path):
+    loop = _make_loop(rollout_record_dir=str(tmp_path))
+    _wire_result(loop, {"reward": 0.75, "stop": "completed", "response": "x" * 2000})
+    await loop.run({}, payload={"question": "2+2?", "gold": "4"}, uid="u1", task_id="t1", global_steps=3)
+    [path] = list(tmp_path.iterdir())
+    [record] = [json.loads(line) for line in path.read_text().splitlines()]
+    assert record["global_step"] == 3 and record["uid"] == "u1" and record["task_id"] == "t1"
+    assert record["reward"] == 0.75 and record["error"] is None and record["num_turns"] == 1
+    assert "payload" not in record  # the dataset row's, found by task_id
+    assert record["result"] == {"reward": 0.75, "stop": "completed", "response": "x" * 2000}
+
+
+async def test_rollout_record_written_for_rollout_without_trace(tmp_path):
+    loop = _make_loop(rollout_record_dir=str(tmp_path))
+    loop.test_client.invoke = AsyncMock(side_effect=RuntimeError("throttled"))
+    with pytest.raises(RuntimeError, match="throttled"):
+        await loop.run({}, payload={"prompt": "hi"}, uid="u1")
+    [path] = list(tmp_path.iterdir())
+    [record] = [json.loads(line) for line in path.read_text().splitlines()]
+    assert record["reward"] is None and "throttled" in record["error"]
+
+
+async def test_rollout_trajectories_written_with_the_record(tmp_path):
+    loop = _make_loop(rollout_record_dir=str(tmp_path), rollout_record_trajectories=True)
+    _wire_result(loop, {"reward": 1.0}, drive_turns=2)
+    await loop.run({}, payload={"prompt": "hi"}, uid="u1", task_id="t1", global_steps=2)
+    [traj] = list(tmp_path.glob("*.trajectories.jsonl"))
+    [record] = [json.loads(line) for line in next(p for p in tmp_path.iterdir() if p != traj).read_text().splitlines()]
+    [line] = [json.loads(x) for x in traj.read_text().splitlines()]
+    assert line["session_id"] == record["session_id"] and line["global_step"] == 2 and line["task_id"] == "t1"
+    assert line["reward"] == 1.0
+    [t] = line["trajectories"]
+    assert t["text"] == "hello world" and t["trained_tokens"] == 4  # two turns of two generated tokens
