@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "strands-search-agent"
+version = "0.1.0"
+description = "Example: Strands search agents (HSCodeComp) trained with Bedrock AgentCore RL Toolkit"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "agentcore-rl-toolkit[core]==0.2.0",
+    "bedrock-agentcore>=1.0.3",
+    "boto3>=1.40.55",
+    "strands-agents[openai]>=1.63.0",
+    "httpx",
+    "beautifulsoup4",
+    "lxml",
+    "pypdf",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/search_agent"]
