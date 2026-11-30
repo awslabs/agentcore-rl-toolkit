@@ -80,32 +80,36 @@ when testing the background invocation lifecycle.
 
 ## Deploy to AWS
 
-Use the Python `bedrock-agentcore-starter-toolkit` CLI, installed separately
-from agent dependencies, and the example's deployment commands. Both Python
-and npm CLIs use the command name `agentcore`; check which one is on PATH.
-Confirm the AWS account with `aws sts get-caller-identity` and inspect
-`.bedrock_agentcore.yaml` before updating an existing deployment.
+Use the npm AgentCore CLI (`@aws/agentcore`, 1.3 or later), installed
+separately from agent dependencies, and the example's deployment commands.
+The retired Python starter toolkit also installs a command named `agentcore`;
+check that `agentcore --version` reports 1.3 or later. Confirm the AWS account
+with `aws sts get-caller-identity`, and run `agentcore status` in the example's
+project before updating an existing deployment.
 
-Run `agentcore configure` and `agentcore deploy` from the example or staged
-source directory. Keep `.bedrock_agentcore.yaml` for redeployment; it records
-the source path, account, region, and created resources.
+Each example README creates a CLI project in a subdirectory of the example
+(for example `strandsmath/`) and adds its Runtime with `--build-config`
+setting `buildContextPath` to `..` and `dockerfile` to the example's
+Dockerfile. Run `agentcore deploy` from that project directory. Keep the
+project for redeployment; `agentcore/agentcore.json` holds the Runtime
+configuration and `agentcore/aws-targets.json` the target account and region.
+The example's `.dockerignore` excludes the project directory from the image.
+When testing from a staged directory, create the project inside it and keep
+that exclusion. Use a distinct project name per deployment in an account and
+Region; the CloudFormation stack is named after the project.
 
-The CLI reuses an existing source-root `Dockerfile` first, otherwise
-`.bedrock_agentcore/<agent_name>/Dockerfile`. It generates one only when
-neither exists. The Dockerfile's CMD controls startup, even if `--entrypoint`
-names another file. Preserve the selected Dockerfile when staging a test;
-if changing Math's agent name, place its Dockerfile under that name too.
+The Dockerfile named in `--build-config` is used as is, and its CMD controls
+startup. Preserve it when staging a test. For Math, the basic and RL apps use
+`.bedrock_agentcore/<agent_name>/Dockerfile`. For Sandbox Quickstart, compile
+`sandboxd` first; its Dockerfile copies the binary from the example directory.
 
-For Sandbox Quickstart, compile `sandboxd` first and pass the resulting binary
-as `--entrypoint`. The CLI accepts it without a Python placeholder, but still
-requires the example's `pyproject.toml` as `--requirements-file`.
-
-Container deployment builds on ARM64 CodeBuild by default; `--local-build`
-builds locally before pushing and deploying. The CLI creates ECR and execution
-roles automatically. The caller needs deployment permissions, and the Runtime
-role needs the example's data and model permissions. For a private model or
-gateway, configure VPC subnets and security groups that allow the Runtime to
-reach it. Build dependencies must also be accessible from CodeBuild.
+Container deployment builds on ARM64 CodeBuild. The CLI creates the ECR
+repository, CodeBuild project, and execution role in the project's stack, and
+bootstraps CDK in the account and Region if needed. The caller needs
+deployment permissions, and the Runtime role needs the example's data and
+model permissions. For a private model or gateway, use VPC mode with the VPC
+ID, subnets, and security groups that let the Runtime reach it. CodeBuild runs
+in those subnets too, so build dependencies must be reachable from them.
 
 ## Verify and finish
 
@@ -121,9 +125,11 @@ Retain the tested source or wheel, Runtime ARN, invocation result, and cleanup
 status locally.
 
 Stop the test sessions and local processes. Keep deployments requested for
-reuse. For a disposable CLI deployment, preview `agentcore destroy --agent <name>
---delete-ecr-repo --dry-run`, then use `--force` instead of `--dry-run` to
-remove its resources and verify removal.
+reuse. For a disposable CLI deployment, run `agentcore remove runtime --name
+<runtime>` in its project, check with `agentcore status` that only the test's
+resources are affected, then run `agentcore deploy --yes`; with nothing left to
+deploy, it deletes the project's stack. Delete inline policies you attached to
+its execution role first, and verify removal.
 Clean up separately created test fixtures and SDK-managed test resources too.
 Limit cleanup to resources created for the test; shared source buckets and
 pre-existing deployments stay in place. Delete temporary project state only

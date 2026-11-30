@@ -31,22 +31,26 @@ the workload's programs; `agentcore-rl-toolkit` runs client-side.
 
 ## 2. Deploy
 
-```bash
-uv tool install bedrock-agentcore-starter-toolkit
+Run from `examples/sandbox_quickstart` with the [AgentCore CLI](../../docs/site/src/content/docs/guides/installation.md#install-the-deployment-cli):
 
-agentcore configure --entrypoint agentcore-sandboxd-linux-arm64 \
-  --name sandbox_quickstart --requirements-file pyproject.toml \
-  --deployment-type container --protocol HTTP \
-  --disable-memory --disable-otel --non-interactive
-agentcore deploy --agent sandbox_quickstart
+```bash
+npm install -g @aws/agentcore
+
+agentcore create --name sandboxquickstart --skip-git
+cd sandboxquickstart
+agentcore add runtime --name sandbox_quickstart --language python \
+  --network-mode PUBLIC \
+  --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'
+agentcore deploy
+agentcore status
 ```
 
-The [Dockerfile](Dockerfile) starts the Go binary. The CLI requires
-`pyproject.toml` for configuration; it does not install those Python
-dependencies in the image.
+The [Dockerfile](Dockerfile) copies the binary from step 1 and starts it; the
+image installs no Python dependencies, and `--language python` only selects the
+CLI's Runtime template. The project directory `sandboxquickstart/` is excluded from the image by the example's `.dockerignore`. See [Deploy an example](../../docs/site/src/content/docs/guides/installation.md#deploy-an-example) for what these commands create and [Remove a deployment](../../docs/site/src/content/docs/guides/installation.md#remove-a-deployment) for teardown.
 
-Set `SANDBOX_RUNTIME_ARN` to the ARN returned by deployment. After changing
-`sandboxd`, rebuild the binary and rerun `agentcore deploy --agent sandbox_quickstart`.
+Set `SANDBOX_RUNTIME_ARN` to the Runtime ARN that `agentcore status` prints. After changing
+`sandboxd`, rebuild the binary and rerun `agentcore deploy` from `sandboxquickstart/`.
 
 The caller also needs IAM permissions for `bedrock-agentcore:InvokeAgentRuntime`,
 `bedrock-agentcore:StopRuntimeSession` on the runtime.

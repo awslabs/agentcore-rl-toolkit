@@ -47,13 +47,13 @@ hero:
         </div>
         <div class="hero-step-panel" data-panel="2">
           <pre class="hero-code"><code><span class="ln"><span style="color:#6a9955"># Install the AgentCore CLI</span></span>
-      <span class="ln">uv tool install bedrock-agentcore-starter-toolkit</span>
+      <span class="ln">npm install -g @aws/agentcore</span>
       <span class="ln"></span>
-      <span class="ln">agentcore configure --entrypoint rl_app.py \</span>
-      <span class="ln">  --name agent --requirements-file pyproject.toml \</span>
-      <span class="ln">  --deployment-type container --disable-memory --non-interactive</span>
+      <span class="ln">agentcore create --name myagent --skip-git &amp;&amp; cd myagent</span>
+      <span class="ln">agentcore add runtime --name agent --language python \</span>
+      <span class="ln">  --build-config <span style="color:#ce9178">'{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'</span></span>
       <span class="ln"></span>
-      <span class="ln">agentcore deploy</span>
+      <span class="ln">agentcore deploy &amp;&amp; agentcore status</span>
       <span class="ln"></span>
       <span class="ln"><span style="color:#6a9955"># → arn:aws:bedrock-agentcore:us-west-2:...</span></span></code></pre>
         </div>

@@ -9,3 +9,6 @@ config.toml
 uv.lock
 .env.*
 .git/
+
+# AgentCore CLI project for this example (see README)
+officebench/

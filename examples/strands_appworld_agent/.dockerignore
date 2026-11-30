@@ -72,3 +72,6 @@ experiments/
 
 # uv lock file (not needed in container)
 uv.lock
+
+# AgentCore CLI project for this example (see README)
+appworld/
