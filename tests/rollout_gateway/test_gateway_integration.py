@@ -738,3 +738,55 @@ async def test_rejected_sampling_params_fail_the_turn_before_generation(path):
         assert resp.status == 200
     assert [p["temperature"] for p in seen] == [0.5, 1.0]  # the merged params, after the agent's override
     assert len(backend.calls) == 1
+
+
+class EmissionOrderRenderer(FakeRenderer):
+    """Renders tool-call arguments in their dict order, as chat templates do (``tojson``
+    keeps key order), so a reordered echo renders to different tokens."""
+
+    async def render(self, messages, *, tools=None, add_generation_prompt=True):
+        ids: list[int] = []
+        for m in messages:
+            ids += self._encode(f"{m['role']}:")
+            ids += self._encode(m.get("content") or "")
+            for call in m.get("tool_calls") or []:
+                fn = call["function"]
+                args = " ".join(f"{k}={v}" for k, v in fn["arguments"].items())
+                ids += self._encode(f"CALL {fn['name']} {args}")
+        if add_generation_prompt:
+            ids += self._encode("assistant:")
+        return ids
+
+
+@pytest.mark.asyncio
+async def test_openai_tool_call_arguments_keep_the_models_key_order():
+    """The wire arguments keep the order the model emitted, so a client that echoes the
+    reply re-renders to the served tokens: one record in tree mode, no FORK."""
+    renderer = EmissionOrderRenderer()
+    backend = FakeBackend(renderer, ["CALL edit zeta=1 alpha=2", "done"])
+    gateway = RolloutGateway(backend=backend, renderer=renderer, tokenizer=renderer, history_mode="tree")
+    tools = [{"type": "function", "function": {"name": "edit", "parameters": {"type": "object"}}}]
+    sid = "ep:key-order"
+
+    async with serve(gateway) as client:
+        gateway.create_session(sid)
+        body = {"model": "m", "messages": [{"role": "user", "content": "go"}], "tools": tools}
+        resp = await client.post("/v1/chat/completions", json=body, headers=bearer(sid))
+        message = (await resp.json())["choices"][0]["message"]
+        call = message["tool_calls"][0]
+        # a JSON string in the model's key order (zeta before alpha), not sorted
+        assert call["function"]["arguments"] == '{"zeta": "1", "alpha": "2"}'
+
+        body["messages"] = [
+            {"role": "user", "content": "go"},
+            {"role": "assistant", "content": None, "tool_calls": message["tool_calls"]},
+            {"role": "tool", "tool_call_id": call["id"], "content": "ok"},
+        ]
+        assert (await client.post("/v1/chat/completions", json=body, headers=bearer(sid))).status == 200
+
+        # the echoed turn re-renders to exactly the tokens served for it
+        served = backend.calls[0]["prompt_ids"] + renderer._encode("CALL edit zeta=1 alpha=2")
+        assert backend.calls[1]["prompt_ids"][: len(served)] == served
+        records = await gateway.finish_session(sid)
+
+    assert len(records) == 1
