@@ -237,15 +237,24 @@ class AgentCoreAgentLoop(AgentLoopBase):
         # always be real ints. The engine's extra_fields carry them for turns it
         # served; default to the dataloader step otherwise.
         global_steps = int(kwargs.get("global_steps", 0))
+        metrics = {
+            "acr_failed": float(error is not None),
+            "num_trace_records": float(len(records)),
+        }
+        if reward is not None:
+            metrics["reward"] = float(reward)
+        # in gateway linear-history mode every record carries the same LinearHealer counters
+        healer_stats = records[-1].metadata.get("linear_healer")
+        metrics |= {f"linear_healer_{k}": float(v) for k, v in (healer_stats or {}).items()}
+        data_source = kwargs.get("data_source")
         shared_extra = {
             # the session result is parsed JSON —
             # already plain python, no sanitizing needed
             "acr_result": result,
             "acr_session_id": sid,
-            "metrics": {
-                "acr_failed": float(error is not None),
-                "num_trace_records": float(len(records)),
-            },
+            "metrics": metrics,
+            # AgentLoopMetricsMixin also reduces the metrics per data source
+            **({"data_source": data_source} if isinstance(data_source, str) and data_source else {}),
             **({"acr_error": error} if error else {}),
             "min_global_steps": global_steps,
             "max_global_steps": global_steps,
