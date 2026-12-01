@@ -171,6 +171,15 @@ uv run --project examples/tmax_agent python examples/tmax_agent/evaluate.py \
 Pass one or more downloaded task directories to `prepare.py`.
 Evaluation saves rewards, trajectories, and verifier output to `--output`.
 
+### Terminal-Bench 2.0 subsets
+
+[`subsets/`](subsets) pins the 61 Terminal-Bench 2.0 tasks whose reference
+solutions have passed on an AgentCore microVM, split by difficulty into
+`terminal-bench-2-microvm-train.json` (45 tasks) and
+`terminal-bench-2-microvm-test.json` (16 tasks). Pass either file to
+`download.py --subset`. The other 28 tasks and the evidence for each are in
+[LIMITATIONS.md](LIMITATIONS.md#terminal-bench-20).
+
 Deployment uses `uv run --script` to install a boto3 version with custom-port
 support independently of the evaluation environment's aiobotocore constraints.
 

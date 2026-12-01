@@ -1,0 +1,167 @@
+{
+  "dataset": "terminal-bench/terminal-bench-2",
+  "dataset_content_hash": "c6fc2e2382c1dbae99b2d5ecd2f4f4a60c3c01e0d84642d69b4afd92e99d078b",
+  "split": "test",
+  "tasks": [
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "cancel-async-tasks"
+      },
+      "content_hash": "7c230a29f27c49c2fff88f4721165f4241e456bd87a94cd525be05ae98c6cbbb",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "code-from-image"
+      },
+      "content_hash": "6b96c7a7eefcf3e655db93ac5e5278c1d6f0b98c9bf47c2ba03c53e5f157f132",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "compile-compcert"
+      },
+      "content_hash": "59b8bdc7ad56243291afbc14cc1947d996db745a488ac018be4936643a47a999",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "custom-memory-heap-crash"
+      },
+      "content_hash": "72cdc9cf98c822a1449935ca32efc6612fe3d14928c9465c11285e95dcdf60cb",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "db-wal-recovery"
+      },
+      "content_hash": "33f5d72ac836c8642d8160f4628352ca0cdf5d17838aae9c3b0db9bc78335825",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "filter-js-from-html"
+      },
+      "content_hash": "18470eb1fd5611b7c27f69a1ec0f66cfbf95f93c2c295d55709381cf8b7cb3cd",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "fix-ocaml-gc"
+      },
+      "content_hash": "23621755f7f4ea84bfc67a18ac20f8e9ae05a057212a1dec1a1da6ffa7586e6a",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "log-summary-date-ranges"
+      },
+      "content_hash": "bd0eb5e8434840a46c623c8d29c71b4a6d0fc5c7bcbf637b6d1aef36b98f5cc5",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "multi-source-data-merger"
+      },
+      "content_hash": "3f7ecbb6adc066596d40bb6b98e64e0e1f25eac542dcf5d47fa8bde65df92c5e",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "overfull-hbox"
+      },
+      "content_hash": "984d672ae34ada00db17a8c024110fb3527fbb5bce0844e8c0fd9b4e4d4fdacf",
+      "difficulty": "easy"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "path-tracing-reverse"
+      },
+      "content_hash": "c428e7eec97a4b4cb17de783f3e33a60ab7373c109fdf0970e9f5e7e51a6d1e4",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "polyglot-c-py"
+      },
+      "content_hash": "d8a8f81772559b1c48005a34a0f5717a3cbd1f13afd3dfd68682a46f4260136d",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "portfolio-optimization"
+      },
+      "content_hash": "9c96b07bff873f828ebf9fa15dd30fb7392a1bdedb395c0b676d3b6c255b44f5",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "regex-chess"
+      },
+      "content_hash": "b91cc4650c743c5b1a569864529335bcb7c3a1aaeb1a6920c37cda369cead9b7",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "regex-log"
+      },
+      "content_hash": "72f5f52d6b523a00380cb088fcf0ba83a2e2f7b478fdad6515598ab43584e337",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "sparql-university"
+      },
+      "content_hash": "c3ce9230a0ec0bd03254cd74449762d5bf2ee140c141e5b1f0f67e3b0e4aa054",
+      "difficulty": "hard"
+    }
+  ]
+}
