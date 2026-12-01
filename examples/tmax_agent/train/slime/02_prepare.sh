@@ -12,7 +12,9 @@ if ! command -v go >/dev/null && [ -x "$HOME/.local/go/bin/go" ]; then
   export PATH="$HOME/.local/go/bin:$PATH"
 fi
 command -v go >/dev/null || { echo "Install Go 1.24+ (prepare.py builds sandboxd)." >&2; exit 2; }
-docker buildx inspect 2>/dev/null | grep -q "linux/arm64" \
+# Capture first: piping into grep -q fails under pipefail when grep exits before docker does.
+BUILDER="$(docker buildx inspect 2>/dev/null || true)"
+grep -q "linux/arm64" <<<"$BUILDER" \
   || { echo "The docker buildx builder must support linux/arm64 (install QEMU binfmt on x86 hosts)." >&2; exit 2; }
 
 mapfile -t TASKS < <(python3 -c "
