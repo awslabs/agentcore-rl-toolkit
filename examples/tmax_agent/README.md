@@ -216,3 +216,9 @@ bash examples/tmax_agent/train/verl/megatron_lora_sync_grpo.sh
 
 Training parameters are in [`megatron_lora_sync_grpo.sh`](train/verl/megatron_lora_sync_grpo.sh);
 rollout settings are in [`agentcore_agent.yaml`](train/verl/agentcore_agent.yaml).
+
+## Training with slime
+
+[`train/slime/`](train/slime/README.md) has one script per step: download, build, deploy,
+dataset, GRPO training with or without look-ahead pre-open, summary, and cleanup. Its
+README lists the IAM policies and network rules each step needs.

@@ -243,6 +243,9 @@ async def generate(args: Namespace, sample: Sample, sampling_params: dict[str, A
             claim.idle_s if claim else 0.0,
             sid,
         )
+    else:
+        # One line per rollout ties the harness's records (keyed by this sid) to this run.
+        logger.info("[agentcore] rollout sid=%s", sid)
     try:
         return await _generate(service, args, sample, sampling_params, payload, sid, top_k)
     finally:
