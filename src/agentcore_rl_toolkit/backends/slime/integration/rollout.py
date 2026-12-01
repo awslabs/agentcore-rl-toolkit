@@ -206,6 +206,9 @@ async def _generate(
     service.gateway.create_session(
         sid,
         sampling_defaults=sampling_params,
+        # The engine's context window; the gateway clamps each turn to it, and answers
+        # context_length_exceeded instead of forwarding a request SGLang would reject.
+        max_context_tokens=getattr(args, "sglang_context_length", None) or 0,
         num_top_logprobs=top_k,
         validate_sampling_params=_score_centering_validator(args) if top_k else None,
     )
