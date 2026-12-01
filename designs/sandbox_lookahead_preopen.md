@@ -37,15 +37,13 @@ provisioned.
 | --- | --- | --- |
 | First start of a microVM session, one at a time (217 Runtimes) | 0.6 s | 1.2 s |
 | microVM session start during a burst of 872 starts | 4.7 s | 16.3 s |
-| Instance session on a GPU capacity provider (boot and environment setup) | 133 s | — |
 
-With the look-ahead described here, two batches ahead for microVMs and five for the
-GPU Instance sessions, the median time a rollout waited for its sandbox dropped from
-2 s to 0 s on microVMs and from 135 s to 28 s on GPU Instances. In the same runs,
-pre-opened microVM sessions spent most of their life waiting to be claimed: in one
-382-episode run about 95% of pre-opened session time was idle. The look-ahead depth
-trades rollout latency against that idle time, so it is a configuration value
-rather than a fixed policy.
+With the look-ahead described here, two batches ahead, the median time a rollout
+waited for its sandbox dropped from 2 s to 0 s. In the same runs, pre-opened
+sessions spent most of their life waiting to be claimed: in one 382-episode run
+about 95% of pre-opened session time was idle. The look-ahead depth trades rollout
+latency against that idle time, so it is a configuration value rather than a fixed
+policy.
 
 The burst case matters most for GRPO: a step submits `batch_size ×
 responses_per_prompt` rollouts at once, so every step starts with a burst of cold
@@ -122,8 +120,13 @@ the previous window. The pre-opener keeps one started session for each entry of
 
 For slime, a `LookaheadDataSource` subclass of slime's buffered data source
 computes `upcoming` by replaying its own shuffle (`random.seed(seed + epoch)`) and
-offset without advancing its state. Groups requeued after an abort come out of the
-buffer unannounced and start their session on demand.
+offset without advancing its state. It counts the run's remaining draws from the
+start rollout, which slime reports through `load(start_rollout_id - 1)`: a run
+resumed from a checkpoint, including a base checkpoint loaded as iteration 0,
+starts after rollout 0. Groups slime returns to its buffer are
+reported again when they are drawn again. The data source rejects over-sampling and
+partial rollouts: a drawn group whose rollouts slime aborts before they start would
+keep its reservation until the window moves past it.
 
 Without hints, the pre-opener does nothing and rollouts start sessions on demand.
 
@@ -141,9 +144,8 @@ while a ready session of the same key sits unclaimed can deadlock: in a measured
 run, every slot under the cap held an unclaimed pre-open while every worker waited
 on a pending start that needed one more slot.
 
-A claimed session's start is promoted ahead of look-ahead starts under the session
-cap and the start rate limiter, so look-ahead work never delays a rollout that is
-already running.
+A session whose start failed is skipped. If the claiming rollout is cancelled while
+it waits for a start, the pre-opener stops that session once its start completes.
 
 ### Rate limits and quotas
 
@@ -165,12 +167,19 @@ Ownership:
 - Before it is claimed, the pre-opener owns a session and stops it if it leaves
   the window, if `aclose()` is called, or, best effort, at interpreter exit.
 - After it is claimed, the rollout owns it. The harness terminates it as today.
-  The backend also calls `Sandbox.terminate()` for the claimed ID when the rollout
-  ends, because a failed or cancelled harness invocation never reaches the
-  harness's cleanup. Termination is idempotent.
+  The backend also calls `release()` for the claimed ID when the rollout ends,
+  because a failed or cancelled harness invocation never reaches the harness's
+  cleanup. `release()` calls only `StopRuntimeSession`: sending `{"action": "stop"}`
+  to a session the harness already stopped would start a new session to receive it.
+  Stopping a stopped session is a no-op.
 
-A session whose start fails is dropped from its key's queue. A rollout that would
-have claimed it starts a session on demand.
+A start that is still waiting on the limiter is cancelled when its session leaves
+the window. A start already issued to AgentCore cannot be cancelled; the pre-opener
+waits for it to finish and then stops the session, because a stop that lands before
+the start would leave a held session running until its maximum lifetime.
+
+A session whose start fails is stopped and dropped from its key's queue. A rollout
+that would have claimed it starts a session on demand.
 
 ### Concurrency model
 
@@ -198,8 +207,8 @@ the third measures the idle cost that `lookahead_batches` trades against.
 from agentcore_rl_toolkit.sandbox import SandboxClient, SandboxPreopener
 
 preopener = SandboxPreopener(
-    client_factory=SandboxClient,   # runtime_arn -> SandboxClient
     max_preopened=256,
+    client_factory=SandboxClient,   # runtime_arn -> SandboxClient
     start_limiter=limiter,          # shared with the backend's session-start limiter
 )
 
@@ -210,14 +219,23 @@ session_id = claimed.session_id if claimed else str(uuid.uuid4())
 try:
     ...  # run the rollout with session_id
 finally:
-    await preopener.release(task_runtime_arn, session_id)  # terminate; idempotent
+    await preopener.release(task_runtime_arn, session_id)  # StopRuntimeSession; idempotent
 
 await preopener.aclose()
 ```
 
-Backend integration is opt-in, through a backend configuration field that names the
-payload path of the task Runtime ARN and sets `lookahead_batches`. When the field is
-unset, the backend generates session IDs as it does today.
+Backend integration is opt-in. In the slime backend, a `sandbox_preopen` block in
+the `--custom-config-path` YAML names the payload path of the task Runtime ARN and
+sets `lookahead_batches` and `max_preopened`, and `--data-source-path` selects
+`LookaheadDataSource`. Without the block, the backend generates session IDs as it
+does today.
+
+```yaml
+sandbox_preopen:
+  runtime_arn_path: task.runtime_arn
+  lookahead_batches: 2
+  max_preopened: 256
+```
 
 ## Rejected alternatives
 
@@ -246,18 +264,23 @@ while idle; sandboxd's session hold already keeps the session `HealthyBusy`.
    case above.
 2. slime integration: `LookaheadDataSource` and the session-ID handoff in
    `backends/slime/integration/rollout.py`, opt-in through `AgentCoreRLConfig`.
-3. Validation on `examples/tmax_agent` with TMax training and TBLite 2.0 evaluation:
-   `lookahead_batches` of 0 and 2 at the same batch shape, reporting sandbox wait,
-   step time, idle pre-opened session time, and reward curves.
-4. verl integration, subject to the open question below.
+3. Validation on `examples/tmax_agent` with microVM task sandboxes, TMax training,
+   and TBLite 2.0 evaluation: pre-open off and `lookahead_batches: 2` at the same
+   batch shape, reporting sandbox wait, step time, idle pre-opened session time,
+   reward curves, and that no session outlives the run. The harness logs
+   `sandbox_start_s`, the time `SandboxClient.start()` takes, so both runs report
+   the wait the same way.
 
-## Open questions
+## Out of scope
 
-- **verl look-ahead.** verl's dataloader owns prompt order. The integration needs
-  either a sampler that exposes the next batches or a hook in `AgentCoreAgentLoop`
-  that sees the batch before its rollouts start.
+- **verl.** verl's dataloader owns prompt order. An integration needs either a
+  sampler that exposes the next batches or a hook in `AgentCoreAgentLoop` that sees
+  the batch before its rollouts start. `SandboxPreopener` itself is trainer-neutral.
 - **Harness sessions.** The harness session has its own cold start. Pre-opening it
   needs a way to start an `AgentCoreRuntimeApp` session without invoking the
   entrypoint and to keep it from being reclaimed while idle.
+
+## Open questions
+
 - **Default depth.** Whether `lookahead_batches` should default to 0 (opt-in) or to a
   small value once validation shows the idle cost for typical TMax batch shapes.
