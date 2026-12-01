@@ -84,7 +84,9 @@ class _FakeGateway:
 @pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.asyncio
 async def test_generate_requests_sampler_heads_with_score_centering(monkeypatch, make_sample, enabled):
-    service = SimpleNamespace(gateway=_FakeGateway([_record([], loss_mask=[0] * 5)]), base_url="u", model_id="m")
+    service = SimpleNamespace(
+        gateway=_FakeGateway([_record([], loss_mask=[0] * 5)]), base_url="u", model_id="m", preopener=None
+    )
     monkeypatch.setattr(rollout, "AgentCoreRLService", lambda args: service)
 
     async def run_agent(service, sid, task):
