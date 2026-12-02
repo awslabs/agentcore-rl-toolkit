@@ -47,6 +47,9 @@ export MAX_ROLLOUT_TIME=7500
 export TPS_LIMIT=10             # new sessions per second, shared by on-demand and pre-opened starts
 export CONTEXT_LENGTH=16384
 export MAX_RESPONSE_LEN=2048    # tokens per model call
+# GPU memory. On 44-48 GB GPUs, 16384 and 0.7 can run out of memory in training (one long
+# sequence) or in the weight sync to SGLang; 12288 and 0.6 fit.
+export SGLANG_MEM_FRACTION=0.7  # share of each rollout GPU that SGLang reserves (default 0.7)
 # Gateway chat-template kwargs (YAML). Qwen3's thinking can fill MAX_RESPONSE_LEN before the
 # agent's command, which the harness counts as a format error. Empty = template default.
 export CHAT_TEMPLATE_KWARGS="{enable_thinking: false}"

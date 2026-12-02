@@ -141,6 +141,10 @@ submits `slime/train.py`. Four GPUs train and four serve rollouts
 (`ACTOR_GPUS`, `ROLLOUT_GPUS`). It stops any Ray cluster or SGLang server already running on
 the node. To compare the two arms, run them one after the other with the same settings.
 
+If training or the weight update runs out of GPU memory, lower `CONTEXT_LENGTH` (the longest
+sequence sets the peak: slime puts a sample longer than `--max-tokens-per-gpu` alone in its own
+micro-batch, so lowering that cap alone does not help) and `SGLANG_MEM_FRACTION`.
+
 Notes:
 
 - slime resumes after the loaded checkpoint iteration. A base checkpoint loads as iteration

@@ -12,6 +12,7 @@ PREOPEN="${PREOPEN:-1}"
 RUN_TAG="${RUN_TAG:-$([ "$PREOPEN" = 1 ] && echo preopen || echo baseline)}"
 ACTOR_GPUS="${ACTOR_GPUS:-4}"
 ROLLOUT_GPUS="${ROLLOUT_GPUS:-4}"
+SGLANG_MEM_FRACTION="${SGLANG_MEM_FRACTION:-0.7}"
 RUN_EVAL="${RUN_EVAL:-1}"
 DATA="$WORK_DIR/data"
 [ -s "$DATA/train.jsonl" ] || { echo "$DATA/train.jsonl is missing or empty; run 04_build_data.sh." >&2; exit 2; }
@@ -84,7 +85,7 @@ ray job submit --address="http://127.0.0.1:8265" --runtime-env-json="$RUNTIME_EN
   --rollout-num-gpus "$ROLLOUT_GPUS" --rollout-num-gpus-per-engine 2 \
   --tensor-model-parallel-size 2 --sequence-parallel --pipeline-model-parallel-size 1 --context-parallel-size 1 \
   --recompute-granularity full --recompute-method uniform --recompute-num-layers 1 \
-  --sglang-mem-fraction-static 0.7 \
+  --sglang-mem-fraction-static "$SGLANG_MEM_FRACTION" \
   --advantage-estimator grpo --use-kl-loss --kl-loss-coef 0.00 --kl-loss-type low_var_kl --entropy-coef 0.00 \
   --eps-clip 0.2 --eps-clip-high 0.28 \
   --optimizer adam --lr 1e-6 --lr-decay-style constant --weight-decay 0.1 --adam-beta1 0.9 --adam-beta2 0.98 \
