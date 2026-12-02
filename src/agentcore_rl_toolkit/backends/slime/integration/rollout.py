@@ -16,7 +16,7 @@
         model_id: null               # defaults to args.hf_checkpoint
         sandbox_preopen:             # optional; see designs/sandbox_lookahead_preopen.md
           runtime_arn_path: task.runtime_arn   # payload path of the task sandbox Runtime ARN
-          lookahead_batches: 2       # batches ahead announced by LookaheadDataSource
+          lookahead_batches: 1       # batches ahead announced by LookaheadDataSource
           max_preopened: 256         # cap on sessions started ahead of demand
 
 Each rollout runs ``{**metadata.payload, "_config": {base_url, model_id, api_key}}``
@@ -126,7 +126,7 @@ class PreopenSettings:
     """The ``sandbox_preopen`` config block."""
 
     runtime_arn_path: tuple[str, ...]
-    lookahead_batches: int = 2
+    lookahead_batches: int = 1
     max_preopened: int = 256
 
     @classmethod
@@ -140,7 +140,7 @@ class PreopenSettings:
             raise ValueError("sandbox_preopen.runtime_arn_path is required")
         settings = cls(
             runtime_arn_path=tuple(str(block["runtime_arn_path"]).split(".")),
-            lookahead_batches=int(block.get("lookahead_batches", 2)),
+            lookahead_batches=int(block.get("lookahead_batches", 1)),
             max_preopened=int(block.get("max_preopened", 256)),
         )
         if settings.lookahead_batches < 0 or settings.max_preopened < 0:

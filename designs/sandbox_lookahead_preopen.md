@@ -155,6 +155,14 @@ slime backend), and the pre-opener shares that limiter rather than adding its ow
 Operators size the session quota for `max_preopened` on top of the rollouts in
 flight; a cap that leaves no room for the look-ahead disables it in practice.
 
+Starts pass the limiter in priority order, not in the order they were created:
+first starts a rollout has claimed and is waiting on, then outstanding demand, then
+the look-ahead window in order. The next start is chosen when a limiter slot opens,
+so a claim made while starts are queued moves its start to the front. Without this
+ordering, the first `reserve()` of a run queues the current batch behind the whole
+look-ahead window: with 16 rollouts, two batches ahead and 10 starts per second, the
+slowest step-1 rollout waited 5.4 s instead of about 1.5 s.
+
 ### Session lifetime
 
 A started sandboxd session reports `HealthyBusy` until it receives
@@ -233,7 +241,7 @@ does today.
 ```yaml
 sandbox_preopen:
   runtime_arn_path: task.runtime_arn
-  lookahead_batches: 2
+  lookahead_batches: 1
   max_preopened: 256
 ```
 
@@ -282,5 +290,9 @@ while idle; sandboxd's session hold already keeps the session `HealthyBusy`.
 
 ## Open questions
 
-- **Default depth.** Whether `lookahead_batches` should default to 0 (opt-in) or to a
-  small value once validation shows the idle cost for typical TMax batch shapes.
+- **Default depth.** Pre-open stays opt-in through the `sandbox_preopen` block, and
+  `lookahead_batches` defaults to 1 within it. One batch ahead hides any start that
+  takes less than a step. Each extra batch adds a step of idle time per session: on
+  TMax at two batches ahead, with 10-minute steps and 1.4 s starts, 84% of
+  pre-opened session time was idle. Whether a deeper window pays off when starts
+  approach the step time, for example GPU sandboxes, is not yet measured.
