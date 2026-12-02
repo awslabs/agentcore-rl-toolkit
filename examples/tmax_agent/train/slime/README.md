@@ -119,8 +119,9 @@ bash examples/tmax_agent/train/slime/04_build_data.sh
 
 Each row holds the task instruction as the prompt, and `metadata.payload.task` holds the task's
 manifest entry, including its `runtime_arn`. Training rows have their agent time budget capped
-at `AGENT_TIMEOUT_CAP`. A synchronous GRPO step waits for its slowest rollout, so this cap bounds
-step time. Test rows keep their own timeouts.
+at `AGENT_TIMEOUT_CAP` and their turns at `MAX_STEPS`, and the tasks in `EXCLUDE_TRAIN` are
+left out. A synchronous GRPO step waits for its slowest rollout, so these limits bound step
+time. Test rows keep their own timeouts and the harness's turn limit.
 
 **Check:** the script prints the row count of each file and any subset task skipped because
 it was not deployed.
@@ -134,8 +135,9 @@ PREOPEN=1 bash examples/tmax_agent/train/slime/05_train.sh   # look-ahead pre-op
 PREOPEN=0 bash examples/tmax_agent/train/slime/05_train.sh   # baseline
 ```
 
-The script writes `agentcore.yaml` for the slime backend into the run directory, starts a
-local Ray cluster, and submits `slime/train.py`. Four GPUs train and four serve rollouts
+The script writes `agentcore.yaml` for the slime backend into the run directory, including
+`CHAT_TEMPLATE_KWARGS` for the gateway's renderer when set, starts a local Ray cluster, and
+submits `slime/train.py`. Four GPUs train and four serve rollouts
 (`ACTOR_GPUS`, `ROLLOUT_GPUS`). It stops any Ray cluster or SGLang server already running on
 the node. To compare the two arms, run them one after the other with the same settings.
 

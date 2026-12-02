@@ -19,7 +19,12 @@ export DEPLOY_JOBS=4                      # task Runtimes deployed at once (step
 # Cap each training task's agent time budget (seconds). A synchronous GRPO step waits for
 # its slowest rollout, so uncapped Terminal-Bench 2.0 tasks (up to 3600 s) set the step time.
 # 0 keeps every task's own timeout. Test rows always keep their own timeout.
-export AGENT_TIMEOUT_CAP=900
+export AGENT_TIMEOUT_CAP=450
+# Agent turns per training rollout (0 = the harness default, 64). Test rows keep the default.
+export MAX_STEPS=30
+# Training tasks to leave out, space-separated. query-optimize's verifier outlasts the agent budget,
+# so its rollouts set the step time and score 0.
+export EXCLUDE_TRAIN="query-optimize"
 
 # --- Training (steps 5-6; run inside the slime container) --------------------
 export SLIME_DIR=/root/slime
@@ -41,7 +46,10 @@ export N_SAMPLES_PER_PROMPT=4   # rollouts per prompt; a step starts ROLLOUT_BAT
 export MAX_ROLLOUT_TIME=7500
 export TPS_LIMIT=10             # new sessions per second, shared by on-demand and pre-opened starts
 export CONTEXT_LENGTH=16384
-export MAX_RESPONSE_LEN=2048
+export MAX_RESPONSE_LEN=2048    # tokens per model call
+# Gateway chat-template kwargs (YAML). Qwen3's thinking can fill MAX_RESPONSE_LEN before the
+# agent's command, which the harness counts as a format error. Empty = template default.
+export CHAT_TEMPLATE_KWARGS="{enable_thinking: false}"
 
 # Pre-open (designs/sandbox_lookahead_preopen.md). Step 5 reads PREOPEN per run.
 export LOOKAHEAD_BATCHES=1

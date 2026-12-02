@@ -33,6 +33,9 @@ gateway_port: $GATEWAY_PORT
 max_rollout_time: $MAX_ROLLOUT_TIME
 tps_limit: $TPS_LIMIT
 EOF
+if [ -n "${CHAT_TEMPLATE_KWARGS:-}" ]; then
+  echo "chat_template_kwargs: $CHAT_TEMPLATE_KWARGS" >> "$RUN_DIR/agentcore.yaml"
+fi
 DATA_SOURCE=()
 if [ "$PREOPEN" = 1 ]; then
   cat >> "$RUN_DIR/agentcore.yaml" <<EOF

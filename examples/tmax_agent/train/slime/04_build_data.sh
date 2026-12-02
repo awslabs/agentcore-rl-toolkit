@@ -7,4 +7,5 @@ require WORK_DIR SUBSET_TRAIN SUBSET_TEST
 
 python3 "$RECIPE_DIR/build_data.py" --manifest "$MANIFEST" \
   --train-subset "$SUBSET_TRAIN" --test-subset "$SUBSET_TEST" \
-  --output-dir "$WORK_DIR/data" --agent-timeout-cap "${AGENT_TIMEOUT_CAP:-0}"
+  --output-dir "$WORK_DIR/data" --agent-timeout-cap "${AGENT_TIMEOUT_CAP:-0}" --max-steps "${MAX_STEPS:-0}" \
+  --exclude ${EXCLUDE_TRAIN:-}
