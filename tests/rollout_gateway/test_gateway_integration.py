@@ -774,7 +774,7 @@ async def test_openai_tool_call_arguments_keep_the_models_key_order():
         resp = await client.post("/v1/chat/completions", json=body, headers=bearer(sid))
         message = (await resp.json())["choices"][0]["message"]
         call = message["tool_calls"][0]
-        # a JSON string in the model's key order (zeta before alpha), not sorted
+        # a JSON string in the model's key order: zeta before alpha
         assert call["function"]["arguments"] == '{"zeta": "1", "alpha": "2"}'
 
         body["messages"] = [

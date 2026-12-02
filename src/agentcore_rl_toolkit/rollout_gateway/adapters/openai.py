@@ -235,9 +235,7 @@ def _build_reply_parts(parsed: ParsedOutput, finish: str) -> tuple[dict[str, Any
 
     wire_message follows the OpenAI Chat-Completions spec: tool_calls[].id is a
     unique correlation id and tool_calls[].function.arguments is a JSON-encoded
-    string (clients depend on this). The string keeps the key order the model
-    emitted: a client echoes it back, and chat templates render arguments in dict
-    order, so a reordered echo would re-render to tokens other than the served ones.
+    string (clients depend on this).
 
     manager_message is the shape fed to record_turn: arguments is a dict so
     chat-template replay succeeds and the manager's history match (dict equality)
