@@ -14,6 +14,7 @@
         max_rollout_time: 1800
         tps_limit: 25                # new rollout sessions per second
         model_id: null               # defaults to args.hf_checkpoint
+        chat_template_kwargs: null   # gateway renderer's apply_chat_template kwargs, e.g. {enable_thinking: false}
         sandbox_preopen:             # optional; see designs/sandbox_lookahead_preopen.md
           runtime_arn_path: task.runtime_arn   # payload path of the task sandbox Runtime ARN
           lookahead_batches: 1       # batches ahead announced by LookaheadDataSource
@@ -70,6 +71,7 @@ class AgentCoreRLConfig:
     gateway_port: int = 0
     history_mode: str = "linear"
     sandbox_preopen: dict[str, Any] | None = None
+    chat_template_kwargs: dict[str, Any] | None = None
 
     @classmethod
     def from_args(cls, args: Namespace) -> AgentCoreRLConfig:
@@ -97,7 +99,7 @@ class AgentCoreRLService(metaclass=SingletonMeta):
         router_url = f"http://{args.sglang_router_ip}:{args.sglang_router_port}"
         self.gateway = RolloutGateway(
             backend=SglangHttpBackend(router_url),
-            renderer=HfTemplateRenderer(tokenizer),
+            renderer=HfTemplateRenderer(tokenizer, chat_template_kwargs=self.config.chat_template_kwargs),
             tokenizer=tokenizer,
             history_mode=self.config.history_mode,
         )
