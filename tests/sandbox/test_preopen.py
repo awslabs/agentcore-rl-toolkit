@@ -220,6 +220,64 @@ async def test_start_waiting_on_limiter_is_cancelled_without_a_stop(env):
     assert log == []
 
 
+class StepLimiter:
+    """Lets one start through per ``step()``."""
+
+    def __init__(self):
+        self._tokens = asyncio.Queue()
+
+    async def wait_async(self):
+        await self._tokens.get()
+
+    async def step(self, n=1):
+        for _ in range(n):
+            self._tokens.put_nowait(None)
+            await settle()
+
+
+def start_order(log):
+    return [entry[1] for entry in log if entry[0] == "start_begin"]
+
+
+@pytest.mark.asyncio
+async def test_starts_pass_the_limiter_in_window_order(env):
+    log, _, factory = env
+    limiter = StepLimiter()
+    pre = SandboxPreopener(max_preopened=8, client_factory=factory, start_limiter=limiter)
+    pre.reserve(drawn=[ARN_A], upcoming=[ARN_B, ARN_B, ARN_B, ARN_A])
+    await limiter.step(5)
+    assert start_order(log) == [ARN_A, ARN_B, ARN_B, ARN_B, ARN_A]
+    await pre.aclose()
+
+
+@pytest.mark.asyncio
+async def test_demand_drawn_later_passes_queued_look_ahead_starts(env):
+    log, _, factory = env
+    limiter = StepLimiter()
+    pre = SandboxPreopener(max_preopened=8, client_factory=factory, start_limiter=limiter)
+    pre.reserve(upcoming=[ARN_A, ARN_A, ARN_A])
+    pre.reserve(drawn=[ARN_B], upcoming=[ARN_A, ARN_A, ARN_A])
+    await limiter.step(1)
+    assert start_order(log) == [ARN_B]
+    await pre.aclose()
+
+
+@pytest.mark.asyncio
+async def test_claimed_start_passes_the_limiter_first(env):
+    log, _, factory = env
+    limiter = StepLimiter()
+    pre = SandboxPreopener(max_preopened=8, client_factory=factory, start_limiter=limiter)
+    pre.reserve(upcoming=[ARN_A, ARN_A, ARN_B])
+    await settle()
+    claim = asyncio.create_task(pre.claim(ARN_B))
+    await settle()
+    await limiter.step(1)
+    assert start_order(log) == [ARN_B]
+    session = await asyncio.wait_for(claim, 1)
+    assert session.key == ARN_B and not session.preopened
+    await pre.aclose()
+
+
 @pytest.mark.asyncio
 async def test_release_only_calls_stop_runtime_session(env):
     log, clients, factory = env
