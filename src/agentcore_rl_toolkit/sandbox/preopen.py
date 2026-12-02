@@ -54,6 +54,9 @@ class _Entry:
     task: asyncio.Task
     in_flight: bool = False  # the start call has been issued and cannot be cancelled
     started_at: float | None = None  # monotonic time the start finished
+    rank: int = 0  # position in the window; lower ranks pass the start limiter first
+    claimed: bool = False  # a rollout is waiting on this start; passes the limiter before any rank
+    granted: asyncio.Future | None = None  # set when the entry may pass the start limiter
 
 
 class SandboxPreopener:
@@ -68,6 +71,8 @@ class SandboxPreopener:
             built per key and reused.
         start_limiter: Optional object with ``async wait_async()``, awaited before each start.
             Share the backend's session-start limiter so pre-opens count against its rate.
+            Starts pass it in priority order: starts a rollout is waiting on, then outstanding
+            demand, then the look-ahead window in order.
     """
 
     def __init__(
@@ -87,6 +92,8 @@ class SandboxPreopener:
         self._upcoming: list[str] = []
         self._ready: dict[str, collections.deque[_Entry]] = collections.defaultdict(collections.deque)
         self._background: set[asyncio.Task] = set()
+        self._waiting: list[_Entry] = []  # starts not yet past the start limiter
+        self._dispatcher: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
         self.stats = collections.Counter()
@@ -125,6 +132,7 @@ class SandboxPreopener:
                     self.stats["claim_miss"] += 1
                     return None
                 ready = entry.task.done()
+                entry.claimed = True
                 try:
                     await asyncio.shield(entry.task)
                 except asyncio.CancelledError:
@@ -163,6 +171,9 @@ class SandboxPreopener:
         self._demand.clear()
         self._upcoming.clear()
         await asyncio.gather(*(self._stop_entry(e) for e in entries), return_exceptions=True)
+        if self._dispatcher is not None:
+            # It may be blocked in the limiter with nothing left to dispatch.
+            self._dispatcher.cancel()
         if self._background:
             await asyncio.gather(*list(self._background), return_exceptions=True)
         _LIVE.discard(self)
@@ -229,18 +240,52 @@ class SandboxPreopener:
                 # Newest first: it is the least likely to have finished starting.
                 self.stats["surplus_stopped"] += 1
                 self._spawn(self._stop_entry(queue.pop()))
-            while len(queue) < need[key]:
-                session_id = str(uuid.uuid4())
-                entry = _Entry(key, session_id, task=None)  # type: ignore[arg-type]
-                entry.task = self._loop.create_task(self._start(entry))
-                queue.append(entry)
-                self.stats["started"] += 1
             if not queue:
                 del self._ready[key]
+        # Walk the window in order, so the i-th session of a key takes the rank of that key's
+        # i-th window position, and missing starts are created in window order.
+        seen: collections.Counter[str] = collections.Counter()
+        for rank, key in enumerate(window):
+            index = seen[key]
+            seen[key] += 1
+            queue = self._ready[key]
+            if index < len(queue):
+                queue[index].rank = rank
+                continue
+            entry = _Entry(key, str(uuid.uuid4()), task=None, rank=rank)  # type: ignore[arg-type]
+            entry.task = self._loop.create_task(self._start(entry))
+            queue.append(entry)
+            self.stats["started"] += 1
+
+    async def _pass_limiter(self, entry: _Entry) -> None:
+        if self._start_limiter is None:
+            return
+        entry.granted = self._loop.create_future()
+        self._waiting.append(entry)
+        if self._dispatcher is None or self._dispatcher.done():
+            self._dispatcher = self._loop.create_task(self._dispatch())
+            self._background.add(self._dispatcher)
+            self._dispatcher.add_done_callback(self._background.discard)
+        try:
+            await entry.granted
+        finally:
+            if entry in self._waiting:
+                self._waiting.remove(entry)
+
+    async def _dispatch(self) -> None:
+        # One limiter slot at a time goes to the highest-priority waiting start, chosen after
+        # the slot opens so that a claim or a reserve during the wait is taken into account.
+        while self._waiting:
+            await self._start_limiter.wait_async()
+            pending = [e for e in self._waiting if not e.granted.done()]
+            if not pending:
+                continue
+            entry = min(pending, key=lambda e: (not e.claimed, e.rank))
+            self._waiting.remove(entry)
+            entry.granted.set_result(None)
 
     async def _start(self, entry: _Entry) -> None:
-        if self._start_limiter is not None:
-            await self._start_limiter.wait_async()
+        await self._pass_limiter(entry)
         client = self._client(entry.key)
         entry.in_flight = True
         try:
