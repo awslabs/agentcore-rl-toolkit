@@ -120,6 +120,36 @@ def test_settings_parse_and_key_lookup():
     assert settings.key(None) is None
 
 
+def test_settings_idle_limit_defaults_to_lifetime_minus_rollout_budget(monkeypatch):
+    budgets = []
+    monkeypatch.setattr(rollout_mod, "max_idle_from_lifetime", lambda budget: budgets.append(budget) or "lookup")
+    default = PreopenSettings.from_config({"runtime_arn_path": "task.runtime_arn"})
+    assert default.idle_limit(max_rollout_time=1800) == "lookup"
+    budgeted = PreopenSettings.from_config({"runtime_arn_path": "task.runtime_arn", "rollout_budget_s": 600})
+    assert budgeted.idle_limit(max_rollout_time=1800) == "lookup"
+    assert budgets == [1800, 600.0]
+    fixed = PreopenSettings.from_config({"runtime_arn_path": "task.runtime_arn", "max_idle_s": 900})
+    assert fixed.idle_limit(max_rollout_time=1800) == 900.0
+
+
+def test_settings_per_task_rollout_budget_from_payload_paths(monkeypatch):
+    captured = []
+    monkeypatch.setattr(rollout_mod, "max_idle_from_lifetime", lambda budget: captured.append(budget) or "lookup")
+    settings = PreopenSettings.from_config(
+        {
+            "runtime_arn_path": "task.runtime_arn",
+            "rollout_budget_paths": ["task.agent_timeout", "task.verifier_timeout"],
+            "rollout_budget_s": 300,
+        }
+    )
+    assert settings.key({"task": {"runtime_arn": "arn:a", "agent_timeout": 450.0, "verifier_timeout": 900}}) == "arn:a"
+    assert settings.key({"task": {"runtime_arn": "arn:b", "agent_timeout": 450.0}}) == "arn:b"  # incomplete
+    assert settings.idle_limit(max_rollout_time=7500) == "lookup"
+    budget = captured[0]
+    assert budget("arn:a") == 1650.0
+    assert budget("arn:b") == 7500  # no complete payload recorded: the rollout timeout
+
+
 @pytest.mark.parametrize(
     "block",
     [{"lookahead_batches": 2}, {"runtime_arn_path": "a", "bogus": 1}, {"runtime_arn_path": "a", "max_preopened": -1}],

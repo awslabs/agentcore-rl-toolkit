@@ -25,6 +25,9 @@ from typing import Any
 
 from .client import SandboxClient
 
+# AgentCore Runtime's maxLifetime when a Runtime's lifecycle configuration omits it.
+DEFAULT_MAX_LIFETIME_S = 28800
+
 logger = logging.getLogger(__name__)
 
 
@@ -53,7 +56,10 @@ class _Entry:
     session_id: str
     task: asyncio.Task
     in_flight: bool = False  # the start call has been issued and cannot be cancelled
+    issued_at: float | None = None  # monotonic time the start call was issued (the session's birth)
     started_at: float | None = None  # monotonic time the start finished
+    deadline: float | None = None  # monotonic time after which no rollout may claim the session
+    expiry: asyncio.TimerHandle | None = None
     rank: int = 0  # position in the window; lower ranks pass the start limiter first
     claimed: bool = False  # a rollout is waiting on this start; passes the limiter before any rank
     granted: asyncio.Future | None = None  # set when the entry may pass the start limiter
@@ -73,6 +79,14 @@ class SandboxPreopener:
             Share the backend's session-start limiter so pre-opens count against its rate.
             Starts pass it in priority order: starts a rollout is waiting on, then outstanding
             demand, then the look-ahead window in order.
+        max_idle_s: Longest a session may exist before a rollout claims it, measured from
+            when its start is issued. Set it to the task Runtime's maxLifetime minus the
+            longest rollout, so a claimed session cannot reach its maximum lifetime mid-rollout.
+            A number applies to every key. A callable is called once per key, in a worker
+            thread, and returns the limit or ``None`` for no limit (see
+            ``max_idle_from_lifetime``). A session that reaches the limit unclaimed is stopped
+            and replaced; ``claim()`` never returns one. A key whose limit is zero or less is
+            not pre-opened. ``None`` sets no limit.
     """
 
     def __init__(
@@ -80,12 +94,16 @@ class SandboxPreopener:
         max_preopened: int,
         client_factory: Callable[[str], SandboxClient] = SandboxClient,
         start_limiter: Any | None = None,
+        max_idle_s: float | Callable[[str], float | None] | None = None,
     ) -> None:
         if max_preopened < 0:
             raise ValueError("max_preopened must be nonnegative")
         self.max_preopened = max_preopened
         self._client_factory = client_factory
         self._start_limiter = start_limiter
+        self._max_idle_s = max_idle_s
+        self._idle_limits: dict[str, asyncio.Future] = {}  # key -> resolved idle limit
+        self._disabled: set[str] = set()  # keys whose idle limit leaves no room to pre-open
         self._clients: dict[str, SandboxClient] = {}
         self._clients_lock = threading.Lock()
         self._demand: list[str] = []  # drawn, not yet claimed
@@ -141,10 +159,18 @@ class SandboxPreopener:
                         self._spawn(self._stop_entry(entry))
                         raise
                     continue
+                except _PreopenDisabled:
+                    continue
                 except Exception:
                     self.stats["start_failed"] += 1
                     continue
                 now = time.monotonic()
+                if entry.deadline is not None and now >= entry.deadline:
+                    # Its expiry timer has not run yet; the session is too old to hand out.
+                    self.stats["expired"] += 1
+                    self._spawn(self._stop_entry(entry))
+                    continue
+                self._cancel_expiry(entry)
                 self.stats["claim_hit"] += 1
                 return ClaimedSession(
                     key=key,
@@ -229,12 +255,14 @@ class SandboxPreopener:
     def _refill(self) -> None:
         if self._closed or self._loop is None:
             return
-        window = (self._demand + self._upcoming)[: self.max_preopened]
+        window = [k for k in self._demand + self._upcoming if k not in self._disabled][: self.max_preopened]
         need = collections.Counter(window)
         for key in set(need) | set(self._ready):
             queue = self._ready[key]
             for entry in [e for e in queue if e.task.done() and (e.task.cancelled() or e.task.exception())]:
                 queue.remove(entry)
+                if _disabled_start(entry):
+                    continue
                 self.stats["start_failed"] += 1
             while len(queue) > need[key]:
                 # Newest first: it is the least likely to have finished starting.
@@ -285,9 +313,13 @@ class SandboxPreopener:
             entry.granted.set_result(None)
 
     async def _start(self, entry: _Entry) -> None:
+        limit = await self._idle_limit(entry.key)
+        if limit is not None and limit <= 0:
+            raise _PreopenDisabled(entry.key)
         await self._pass_limiter(entry)
         client = self._client(entry.key)
         entry.in_flight = True
+        entry.issued_at = time.monotonic()
         try:
             await asyncio.to_thread(client.start, entry.session_id)
         except Exception:
@@ -296,8 +328,47 @@ class SandboxPreopener:
             await asyncio.to_thread(self._stop_sync, entry.key, entry.session_id)
             raise
         entry.started_at = time.monotonic()
+        if limit is not None:
+            entry.deadline = entry.issued_at + limit
+            entry.expiry = self._loop.call_later(max(0.0, entry.deadline - entry.started_at), self._expire, entry)
+
+    async def _idle_limit(self, key: str) -> float | None:
+        future = self._idle_limits.get(key)
+        if future is None:
+            # One resolution per key, shared by concurrent starts; it outlives a cancelled start.
+            future = self._idle_limits[key] = asyncio.ensure_future(self._resolve_idle_limit(key))
+        return await asyncio.shield(future)
+
+    async def _resolve_idle_limit(self, key: str) -> float | None:
+        limit = self._max_idle_s
+        if callable(limit):
+            limit = await asyncio.to_thread(limit, key)
+        if limit is not None and limit <= 0:
+            logger.warning("Not pre-opening %s: its idle limit is %.0f s", _short(key), limit)
+            self._disabled.add(key)
+            self._loop.call_soon(self._refill)
+        return limit
+
+    def _expire(self, entry: _Entry) -> None:
+        entry.expiry = None
+        queue = self._ready.get(entry.key)
+        if self._closed or not queue or entry not in queue:
+            return  # claimed or already stopped
+        queue.remove(entry)
+        if not queue:
+            del self._ready[entry.key]
+        self.stats["expired"] += 1
+        self._spawn(self._stop_entry(entry))
+        self._refill()  # starts a replacement if the window still needs one
+
+    @staticmethod
+    def _cancel_expiry(entry: _Entry) -> None:
+        if entry.expiry is not None:
+            entry.expiry.cancel()
+            entry.expiry = None
 
     async def _stop_entry(self, entry: _Entry) -> None:
+        self._cancel_expiry(entry)
         # A start still waiting on the limiter is cancelled. One already issued runs to
         # completion first: stopping a session before its start lands would leave the
         # session running and held busy once the start completes.
@@ -342,6 +413,48 @@ class SandboxPreopener:
             for entry in list(queue):
                 self._stop_sync(entry.key, entry.session_id)
         self._ready.clear()
+
+
+class _PreopenDisabled(Exception):
+    """The key's idle limit leaves no time to pre-open its sessions."""
+
+
+def _disabled_start(entry: _Entry) -> bool:
+    return not entry.task.cancelled() and isinstance(entry.task.exception(), _PreopenDisabled)
+
+
+def max_idle_from_lifetime(
+    rollout_budget_s: float | Callable[[str], float], control_client_factory: Callable[[str], Any] | None = None
+):
+    """A ``max_idle_s`` callable: each task Runtime's maxLifetime minus ``rollout_budget_s``.
+
+    Reads ``lifecycleConfiguration.maxLifetime`` with ``GetAgentRuntime`` (the Runtime's latest
+    version). If the lookup fails, the key's limit is 0, so the key is not pre-opened.
+
+    Args:
+        rollout_budget_s: Longest time a rollout holds its sandbox session after claiming it, or
+            a callable returning it for a key.
+        control_client_factory: Builds a ``bedrock-agentcore-control`` client for a region.
+    """
+    if control_client_factory is None:
+        import boto3
+
+        def control_client_factory(region: str):
+            return boto3.client("bedrock-agentcore-control", region_name=region)
+
+    def limit(runtime_arn: str) -> float:
+        try:
+            region = runtime_arn.split(":")[3]
+            runtime_id = runtime_arn.rsplit("/", 1)[-1]
+            runtime = control_client_factory(region).get_agent_runtime(agentRuntimeId=runtime_id)
+            lifetime = (runtime.get("lifecycleConfiguration") or {}).get("maxLifetime", DEFAULT_MAX_LIFETIME_S)
+        except Exception as exc:  # noqa: BLE001 - an unknown lifetime must not hand out expiring sessions
+            logger.warning("Could not read maxLifetime of %s; not pre-opening it: %s", _short(runtime_arn), exc)
+            return 0.0
+        budget = rollout_budget_s(runtime_arn) if callable(rollout_budget_s) else rollout_budget_s
+        return float(lifetime) - budget
+
+    return limit
 
 
 def _running_loop() -> asyncio.AbstractEventLoop | None:
