@@ -151,7 +151,10 @@ Notes:
   0, so `NUM_ROLLOUT=7` runs steps 1–6.
 - With `RUN_EVAL=1` (the default), the test split is evaluated once, after the last step.
 - `PREOPEN=1` adds the `sandbox_preopen` block and `LookaheadDataSource`. Each rollout then
-  logs `[agentcore] preopened=… preopen_wait_s=… preopen_idle_s=…`.
+  logs `[agentcore] preopened=… preopen_wait_s=… preopen_idle_s=…`. A pre-opened session is
+  replaced once it has waited longer than its task Runtime's `maxLifetime` minus the task's
+  agent and verifier timeouts and 300 s, so the trainer's role also needs
+  `bedrock-agentcore:GetAgentRuntime` on the task Runtimes.
 - The rollout gateway listens on `GATEWAY_HOST:GATEWAY_PORT`, and the harness calls it from
   inside the VPC. If every rollout scores 0 with no model calls, check that the security group
   rule and route below are in place.

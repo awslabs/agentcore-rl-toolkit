@@ -44,6 +44,10 @@ sandbox_preopen:
   runtime_arn_path: task.runtime_arn
   lookahead_batches: $LOOKAHEAD_BATCHES
   max_preopened: $MAX_PREOPENED
+  # A session claimed after waiting unclaimed must still outlive its rollout: the agent's
+  # capped timeout plus the task's verifier timeout, plus a margin for setup and upload.
+  rollout_budget_paths: [task.agent_timeout, task.verifier_timeout]
+  rollout_budget_s: 300
 EOF
   DATA_SOURCE=(--data-source-path agentcore_rl_toolkit.backends.slime.integration.lookahead.LookaheadDataSource)
 fi
