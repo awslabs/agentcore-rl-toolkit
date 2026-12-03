@@ -44,5 +44,5 @@ export CONTEXT_LENGTH=16384
 export MAX_RESPONSE_LEN=2048
 
 # Pre-open (designs/sandbox_lookahead_preopen.md). Step 5 reads PREOPEN per run.
-export LOOKAHEAD_BATCHES=2
+export LOOKAHEAD_BATCHES=1
 export MAX_PREOPENED=128
