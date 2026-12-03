@@ -33,7 +33,9 @@ def main():
     parser.add_argument("--test-subset", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--agent-timeout-cap", type=float, default=0, help="seconds; applies to train rows; 0 = off")
-    parser.add_argument("--max-steps", type=int, default=0, help="agent turns; applies to train rows; 0 = harness default")
+    parser.add_argument(
+        "--max-steps", type=int, default=0, help="agent turns; applies to train rows; 0 = harness default"
+    )
     parser.add_argument("--exclude", nargs="*", default=[], help="task names left out of the train rows")
     args = parser.parse_args()
 
