@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Proposed |
-| Implementation | Not started |
+| Implementation | Proposal |
 | Date | 2026-11-30 |
 
 ## Summary
@@ -163,6 +163,12 @@ ordering, the first `reserve()` of a run queues the current batch behind the who
 look-ahead window: with 16 rollouts, two batches ahead and 10 starts per second, the
 slowest step-1 rollout waited 5.4 s instead of about 1.5 s.
 
+The shared limiter still serializes a batch's sandbox starts, so a batch the window
+did not cover waits longer than without pre-open, where each harness starts its own
+sandbox outside the trainer's limiter and a batch's starts run in parallel. With 16
+rollouts and 10 starts per second, the first batch's slowest wait was 2.9 s, against
+1.8 s on demand. Steps the window covered waited at most 0.2 s.
+
 ### Session lifetime
 
 A started sandboxd session reports `HealthyBusy` until it receives
@@ -292,7 +298,18 @@ while idle; sandboxd's session hold already keeps the session `HealthyBusy`.
 
 - **Default depth.** Pre-open stays opt-in through the `sandbox_preopen` block, and
   `lookahead_batches` defaults to 1 within it. One batch ahead hides any start that
-  takes less than a step. Each extra batch adds a step of idle time per session: on
-  TMax at two batches ahead, with 10-minute steps and 1.4 s starts, 84% of
-  pre-opened session time was idle. Whether a deeper window pays off when starts
-  approach the step time, for example GPU sandboxes, is not yet measured.
+  takes less than a step. Each extra batch adds a step of idle time per session. A
+  10-step sweep on the Terminal-Bench 2.0 microVM subsets (16 rollouts per step,
+  1.4 s median on-demand starts, 11 to 14-minute steps) measured:
+
+  | `lookahead_batches` | Median wait | Max wait, steps 2+ | Idle share of pre-opened time |
+  | --- | --- | --- | --- |
+  | off | 1.43 s | 1.77 s | none |
+  | 1 | 0.13 s | 0.20 s | 90% |
+  | 2 | 0.12 s | 0.16 s | 94% |
+  | 4 | 0.12 s | 0.20 s | 97% |
+
+  Depths past one did not shorten the wait further. Median step time ranged from
+  693 s to 840 s across the four runs with no trend by depth. Whether a deeper window
+  pays off when starts approach the step time, for example GPU sandboxes, is not yet
+  measured.
