@@ -2,12 +2,13 @@
 
 import asyncio
 import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
 
-from agentcore_rl_toolkit.sandbox import ClaimedSession, SandboxPreopener
+from agentcore_rl_toolkit.sandbox import ClaimedSession, SandboxPreopener, max_idle_from_lifetime
 
 ARN_A = "arn:aws:bedrock-agentcore:us-west-2:123456789012:runtime/task_a"
 ARN_B = "arn:aws:bedrock-agentcore:us-west-2:123456789012:runtime/task_b"
@@ -336,3 +337,104 @@ def test_reserve_before_binding_a_loop_raises(env):
     pre = SandboxPreopener(max_preopened=1, client_factory=factory)
     with pytest.raises(RuntimeError):
         pre.reserve(upcoming=[ARN_A])
+
+
+# ---- idle limit (the task Runtime's maxLifetime) -----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_session_reaching_its_idle_limit_is_stopped_and_replaced(env):
+    log, _, factory = env
+    pre = SandboxPreopener(max_preopened=4, client_factory=factory, max_idle_s=0.1)
+    pre.reserve(upcoming=[ARN_A])
+    await asyncio.sleep(0.03)
+    first = started(log)[0]
+    await asyncio.sleep(0.15)
+    assert first in stopped(log)
+    assert pre.stats["expired"] >= 1
+    assert pre.preopened_count() == 1  # the window still holds one session for ARN_A
+    claim = await pre.claim(ARN_A)
+    assert claim.session_id != first
+    assert claim.session_id not in stopped(log)
+    await pre.aclose()
+
+
+@pytest.mark.asyncio
+async def test_claim_never_returns_a_session_past_its_idle_limit(env):
+    log, _, factory = env
+    pre = SandboxPreopener(max_preopened=4, client_factory=factory, max_idle_s=0.05)
+    pre.reserve(upcoming=[ARN_A])
+    await asyncio.sleep(0.02)
+    first = started(log)[0]
+    time.sleep(0.1)  # block the loop so the expiry timer cannot run before the claim
+    claim = await pre.claim(ARN_A)
+    assert claim is None or claim.session_id != first
+    await settle()
+    assert first in stopped(log)
+    await pre.aclose()
+
+
+@pytest.mark.asyncio
+async def test_claimed_session_is_not_expired(env):
+    log, _, factory = env
+    pre = SandboxPreopener(max_preopened=4, client_factory=factory, max_idle_s=0.1)
+    pre.reserve(upcoming=[ARN_A])
+    await asyncio.sleep(0.03)
+    claim = await pre.claim(ARN_A)
+    pre.reserve(upcoming=[])  # no replacement to expire
+    await asyncio.sleep(0.2)
+    assert claim.session_id not in stopped(log)
+    assert pre.stats["expired"] == 0
+    await pre.aclose()
+
+
+@pytest.mark.asyncio
+async def test_key_without_room_for_an_idle_wait_is_not_preopened(env):
+    log, clients, factory = env
+    calls = []
+
+    def limit(key):
+        calls.append(key)
+        return 0.0 if key == ARN_A else None
+
+    pre = SandboxPreopener(max_preopened=8, client_factory=factory, max_idle_s=limit)
+    pre.reserve(upcoming=[ARN_A, ARN_A, ARN_B, ARN_B])
+    await settle()
+    assert {entry[1] for entry in log if entry[0] == "started"} == {ARN_B}
+    assert len(started(log)) == 2
+    assert await pre.claim(ARN_A) is None
+    assert (await pre.claim(ARN_B)).preopened
+    assert pre.stats["start_failed"] == 0
+    pre.reserve(upcoming=[ARN_A])
+    await settle()
+    assert calls.count(ARN_B) == 1  # resolved once per key
+    assert not any(entry[1] == ARN_A for entry in log if entry[0] == "start_begin")
+    await pre.aclose()
+
+
+def test_max_idle_from_lifetime():
+    runtimes = {
+        "task_a": {"lifecycleConfiguration": {"idleRuntimeSessionTimeout": 300, "maxLifetime": 3600}},
+        "task_b": {},
+    }
+    regions = []
+
+    def factory(region):
+        regions.append(region)
+        control = MagicMock()
+
+        def get_agent_runtime(agentRuntimeId):
+            if agentRuntimeId not in runtimes:
+                raise ClientError({"Error": {"Code": "AccessDeniedException"}}, "GetAgentRuntime")
+            return runtimes[agentRuntimeId]
+
+        control.get_agent_runtime.side_effect = get_agent_runtime
+        return control
+
+    limit = max_idle_from_lifetime(600, control_client_factory=factory)
+    assert limit(ARN_A) == 3000
+    assert limit(ARN_B) == 28800 - 600  # AgentCore's default maxLifetime
+    assert limit(ARN_A.replace("task_a", "missing")) == 0  # unknown lifetime: not pre-opened
+    assert regions == ["us-west-2"] * 3
+    per_key = max_idle_from_lifetime(lambda key: 1000 if key == ARN_A else 0, control_client_factory=factory)
+    assert per_key(ARN_A) == 2600

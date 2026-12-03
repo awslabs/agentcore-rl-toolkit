@@ -18,6 +18,9 @@
           runtime_arn_path: task.runtime_arn   # payload path of the task sandbox Runtime ARN
           lookahead_batches: 1       # batches ahead announced by LookaheadDataSource
           max_preopened: 256         # cap on sessions started ahead of demand
+          rollout_budget_s: null     # longest a rollout holds its sandbox; defaults to max_rollout_time
+          rollout_budget_paths: []   # payload fields summed into a per-task budget, plus rollout_budget_s
+          max_idle_s: null           # longest unclaimed wait; defaults to maxLifetime - rollout budget
 
 Each rollout runs ``{**metadata.payload, "_config": {base_url, model_id, api_key}}``
 in its own ``RolloutSession`` and reads a scalar ``reward`` from the returned dict.
@@ -51,7 +54,7 @@ from agentcore_rl_toolkit.rollout_gateway.gateway import RolloutGateway
 from agentcore_rl_toolkit.rollout_gateway.sampling_backends.sglang_http import SglangHttpBackend
 from agentcore_rl_toolkit.rollout_session.errors import RolloutContractError
 from agentcore_rl_toolkit.rollout_session.factory import make_session, resolve_backend
-from agentcore_rl_toolkit.sandbox.preopen import ClaimedSession, SandboxPreopener
+from agentcore_rl_toolkit.sandbox.preopen import ClaimedSession, SandboxPreopener, max_idle_from_lifetime
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +117,11 @@ class AgentCoreRLService(metaclass=SingletonMeta):
         self.session_rate_limiter = LocalRateLimiter(self.config.tps_limit)
         self.preopen = PreopenSettings.from_config(self.config.sandbox_preopen)
         self.preopener = (
-            SandboxPreopener(max_preopened=self.preopen.max_preopened, start_limiter=self.session_rate_limiter)
+            SandboxPreopener(
+                max_preopened=self.preopen.max_preopened,
+                start_limiter=self.session_rate_limiter,
+                max_idle_s=self.preopen.idle_limit(self.config.max_rollout_time),
+            )
             if self.preopen
             else None
         )
@@ -128,12 +135,24 @@ class PreopenSettings:
     runtime_arn_path: tuple[str, ...]
     lookahead_batches: int = 1
     max_preopened: int = 256
+    max_idle_s: float | None = None
+    rollout_budget_s: float | None = None
+    rollout_budget_paths: tuple[tuple[str, ...], ...] = ()
+    # Per-key rollout budgets read from payloads (rollout_budget_paths); filled by key().
+    _budgets: dict[str, float] = dataclasses.field(default_factory=dict, compare=False, repr=False)
 
     @classmethod
     def from_config(cls, block: dict[str, Any] | None) -> PreopenSettings | None:
         if not block:
             return None
-        unknown = set(block) - {"runtime_arn_path", "lookahead_batches", "max_preopened"}
+        unknown = set(block) - {
+            "runtime_arn_path",
+            "lookahead_batches",
+            "max_preopened",
+            "max_idle_s",
+            "rollout_budget_s",
+            "rollout_budget_paths",
+        }
         if unknown:
             raise ValueError(f"Unknown sandbox_preopen key(s): {sorted(unknown)}")
         if "runtime_arn_path" not in block:
@@ -142,19 +161,53 @@ class PreopenSettings:
             runtime_arn_path=tuple(str(block["runtime_arn_path"]).split(".")),
             lookahead_batches=int(block.get("lookahead_batches", 1)),
             max_preopened=int(block.get("max_preopened", 256)),
+            max_idle_s=_optional_float(block.get("max_idle_s")),
+            rollout_budget_s=_optional_float(block.get("rollout_budget_s")),
+            rollout_budget_paths=tuple(tuple(str(p).split(".")) for p in block.get("rollout_budget_paths") or ()),
         )
         if settings.lookahead_batches < 0 or settings.max_preopened < 0:
             raise ValueError("sandbox_preopen.lookahead_batches and max_preopened must be nonnegative")
         return settings
 
+    def idle_limit(self, max_rollout_time: float):
+        """The pre-opener's ``max_idle_s``: ``max_idle_s`` if set, else maxLifetime minus the rollout budget.
+
+        The rollout budget is ``rollout_budget_s`` plus, with ``rollout_budget_paths``, the sum of
+        those payload values for the key's task. ``rollout_budget_s`` defaults to 0 with paths and to
+        ``max_rollout_time`` without them; a key with paths but no recorded payload uses
+        ``max_rollout_time``.
+        """
+        if self.max_idle_s is not None:
+            return self.max_idle_s
+        if not self.rollout_budget_paths:
+            return max_idle_from_lifetime(
+                self.rollout_budget_s if self.rollout_budget_s is not None else max_rollout_time
+            )
+        return max_idle_from_lifetime(lambda key: self._budgets.get(key, max_rollout_time))
+
     def key(self, payload: dict[str, Any] | None) -> str | None:
-        """The task Runtime ARN at ``runtime_arn_path`` in ``payload``, or None."""
-        value: Any = payload
-        for part in self.runtime_arn_path:
-            if not isinstance(value, dict):
-                return None
-            value = value.get(part)
-        return value if isinstance(value, str) and value else None
+        """The task Runtime ARN at ``runtime_arn_path`` in ``payload``, or None.
+
+        With ``rollout_budget_paths``, also records the payload's rollout budget for the key.
+        """
+        value = _lookup(payload, self.runtime_arn_path)
+        if not (isinstance(value, str) and value):
+            return None
+        if self.rollout_budget_paths:
+            parts = [_lookup(payload, path) for path in self.rollout_budget_paths]
+            if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in parts):
+                budget = (self.rollout_budget_s or 0.0) + sum(parts)
+                self._budgets[value] = max(budget, self._budgets.get(value, 0.0))
+        return value
+
+
+def _lookup(payload: Any, path: tuple[str, ...]) -> Any:
+    value = payload
+    for part in path:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
 
 
 async def generate(args: Namespace, sample: Sample, sampling_params: dict[str, Any]) -> list[Sample]:
@@ -183,6 +236,10 @@ async def generate(args: Namespace, sample: Sample, sampling_params: dict[str, A
             # The harness stops its sandbox on its own exit path; this covers rollouts whose
             # harness invocation failed before reaching it. Stopping twice is a no-op.
             await service.preopener.release(key, sid)
+
+
+def _optional_float(value: Any) -> float | None:
+    return None if value is None else float(value)
 
 
 def _preopen_metadata(claim: ClaimedSession | None) -> dict[str, Any]:

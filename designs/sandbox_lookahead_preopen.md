@@ -173,8 +173,29 @@ rollouts and 10 starts per second, the first batch's slowest wait was 2.9 s, aga
 
 A started sandboxd session reports `HealthyBusy` until it receives
 `{"action": "stop"}`, so AgentCore does not reclaim a pre-opened session for being
-idle while it waits. No heartbeat is needed. The Runtime's maximum session lifetime
-still applies and bounds a leaked session.
+idle while it waits. No heartbeat is needed.
+
+The Runtime's `maxLifetime` counts from the session's start, not from its claim, so
+time spent waiting unclaimed shortens the rollout's time in the session. A session
+that reaches `maxLifetime` mid-rollout is terminated, and the next call under its ID
+starts a new, empty session. Without a limit, the TMax depth-4 run claimed sessions
+that had waited up to 3380 s against a 3600 s `maxLifetime`. Three of its rollouts
+failed when their sessions expired.
+
+The pre-opener therefore takes `max_idle_s`, the longest a session may exist before a
+rollout claims it, measured from when its start is issued. A session that reaches the
+limit unclaimed is stopped and replaced, and `claim()` never returns one, so a claimed
+session has at least `maxLifetime - max_idle_s` left. In the slime backend,
+`max_idle_s` defaults to each task Runtime's `maxLifetime` minus the rollout budget,
+the longest a rollout holds its sandbox. The budget is `rollout_budget_s`, plus the
+sum of the payload fields named in `rollout_budget_paths` when that is set, so tasks
+with different timeouts get different budgets. On the TMax training subset, verifier
+timeouts range from 600 s to 3600 s. One fixed budget large enough for the longest
+verifier leaves 38 of 44 task Runtimes no idle time at all. Without
+`rollout_budget_paths`, the budget defaults to `max_rollout_time`. The pre-opener
+reads `maxLifetime` once per Runtime. A Runtime whose lifetime cannot be
+read, or whose limit is zero or less, is not pre-opened, and its rollouts start
+sessions on demand.
 
 Ownership:
 
@@ -206,7 +227,8 @@ processes create one per process and split the look-ahead window between them.
 
 The trainer starts and stops task sessions, so its role needs
 `bedrock-agentcore:InvokeAgentRuntime` and `bedrock-agentcore:StopRuntimeSession` on
-the task Runtimes, in addition to the harness Runtime. The task sandbox's own role
+the task Runtimes, in addition to the harness Runtime. Deriving `max_idle_s` from
+`maxLifetime` also needs `bedrock-agentcore:GetAgentRuntime` on the task Runtimes. The task sandbox's own role
 and security group are unchanged.
 
 ### Observability
@@ -218,12 +240,13 @@ the third measures the idle cost that `lookahead_batches` trades against.
 ## Public API
 
 ```python
-from agentcore_rl_toolkit.sandbox import SandboxClient, SandboxPreopener
+from agentcore_rl_toolkit.sandbox import SandboxClient, SandboxPreopener, max_idle_from_lifetime
 
 preopener = SandboxPreopener(
     max_preopened=256,
     client_factory=SandboxClient,   # runtime_arn -> SandboxClient
     start_limiter=limiter,          # shared with the backend's session-start limiter
+    max_idle_s=max_idle_from_lifetime(rollout_budget_s=600),  # or a number
 )
 
 preopener.reserve(drawn=[...], upcoming=[...])     # from the data source
@@ -240,7 +263,8 @@ await preopener.aclose()
 
 Backend integration is opt-in. In the slime backend, a `sandbox_preopen` block in
 the `--custom-config-path` YAML names the payload path of the task Runtime ARN and
-sets `lookahead_batches` and `max_preopened`, and `--data-source-path` selects
+sets `lookahead_batches`, `max_preopened` and, optionally, `rollout_budget_s` or
+`max_idle_s`, and `--data-source-path` selects
 `LookaheadDataSource`. Without the block, the backend generates session IDs as it
 does today.
 
@@ -249,6 +273,8 @@ sandbox_preopen:
   runtime_arn_path: task.runtime_arn
   lookahead_batches: 1
   max_preopened: 256
+  rollout_budget_paths: [task.agent_timeout, task.verifier_timeout]
+  rollout_budget_s: 300   # added to the per-task budget; max_idle_s = maxLifetime - budget
 ```
 
 ## Rejected alternatives
