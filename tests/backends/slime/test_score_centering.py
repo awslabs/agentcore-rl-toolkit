@@ -191,7 +191,7 @@ def test_agent_overrides_that_change_the_distribution_are_rejected(slime_sample)
             validate({"temperature": 1.0, "top_p": 1.0, "top_k": -1, **override})
 
 
-@pytest.mark.parametrize(("context_length", "expected"), [(16384, 16384), (None, 0)])
+@pytest.mark.parametrize(("context_length", "expected"), [(16384, 16378), (12288, 12282), (None, 0)])
 @pytest.mark.asyncio
 async def test_generate_passes_engine_context_length_to_gateway(monkeypatch, make_sample, context_length, expected):
     service = SimpleNamespace(
