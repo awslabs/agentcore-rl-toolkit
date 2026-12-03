@@ -58,6 +58,18 @@ logger = logging.getLogger(__name__)
 
 _STATUS = {s.value: Sample.Status(s.value) for s in Sample.Status}
 
+# SGLang's scheduler rejects inputs of ``context_len - 1 - 5`` tokens or more
+# (``max_req_input_len`` in tp_worker.py, checked in managers/utils.py), so the usable
+# budget is six tokens short of the context length.
+_SGLANG_RESERVED_TOKENS = 6
+
+
+def _gateway_context_budget(args: Namespace) -> int:
+    """Token budget for the gateway's clamp; 0 (no clamp) when the context length is unknown."""
+    context_length = getattr(args, "sglang_context_length", None) or 0
+    return max(context_length - _SGLANG_RESERVED_TOKENS, 0) if context_length else 0
+
+
 _REQUIRED = ("rollout_session_backend",)
 
 
@@ -208,9 +220,9 @@ async def _generate(
     service.gateway.create_session(
         sid,
         sampling_defaults=sampling_params,
-        # The engine's context window; the gateway clamps each turn to it, and answers
+        # The engine's usable context; the gateway clamps each turn to it, and answers
         # context_length_exceeded instead of forwarding a request SGLang would reject.
-        max_context_tokens=getattr(args, "sglang_context_length", None) or 0,
+        max_context_tokens=_gateway_context_budget(args),
         num_top_logprobs=top_k,
         validate_sampling_params=_score_centering_validator(args) if top_k else None,
     )
