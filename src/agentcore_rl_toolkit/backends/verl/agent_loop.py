@@ -15,8 +15,11 @@ sub-agent forks), which only the v1 TransferQueue path consumes.
 """
 
 import asyncio
+import json
 import logging
 import math
+import os
+import socket
 import time
 import uuid
 from typing import Any
@@ -81,6 +84,10 @@ class AgentCoreAgentLoop(AgentLoopBase):
         reward_extra_info_defaults: dict | None = None,
         # {name: threshold} -> emit reward_extra_info[name] = 1.0 if reward >= threshold.
         reward_thresholds: dict | None = None,
+        # A directory for one JSON line per rollout (filtered groups included): see _record_rollout.
+        rollout_record_dir: str | None = None,
+        # With rollout_record_dir: also each rollout's full trajectory text, in a second file.
+        rollout_record_trajectories: bool = False,
         **kwargs,  # swallows the YAML entry's `name`, verl's `tools`, and future kwargs
     ):
         super().__init__(trainer_config, server_manager, tokenizer, processor, dataset_cls, data_config, **kwargs)
@@ -122,6 +129,14 @@ class AgentCoreAgentLoop(AgentLoopBase):
         # without a signature change. Reward semantics: see the README.
         self.reward_mode = reward_mode
         self._rei_defaults = {str(k): float(v) for k, v in (reward_extra_info_defaults or {}).items()}
+        self._record_path = self._trajectory_path = None
+        if rollout_record_dir:
+            os.makedirs(rollout_record_dir, exist_ok=True)
+            # one file per worker process: appends of one line from a single process do not interleave
+            stem = os.path.join(rollout_record_dir, f"{socket.gethostname()}-{os.getpid()}")
+            self._record_path = f"{stem}.jsonl"
+            if rollout_record_trajectories:
+                self._trajectory_path = f"{stem}.trajectories.jsonl"
         # verl already derives its `reward` validation metric from rm_scores.
         self._rei_defaults.pop("reward", None)
         self._reward_thresholds = {str(k): float(v) for k, v in (reward_thresholds or {}).items()}
@@ -227,11 +242,13 @@ class AgentCoreAgentLoop(AgentLoopBase):
         elapsed = time.monotonic() - start
 
         if not records:
-            await self._warn_if_static_session_capture(sid)
             reason = error or "no model turns were captured"
+            self._record_rollout(kwargs, sid, result, reason, None, num_turns, elapsed)
+            await self._warn_if_static_session_capture(sid)
             raise RuntimeError(f"ACR rollout produced no trainable trajectory (sid={sid}): {reason}")
 
         reward = self._resolve_reward(result, error, sid)
+        self._record_rollout(kwargs, sid, result, error, reward, num_turns, elapsed, records)
 
         # v1's staleness metrics do int(tag["min_global_steps"]) — the tags must
         # always be real ints. The engine's extra_fields carry them for turns it
@@ -269,6 +286,42 @@ class AgentCoreAgentLoop(AgentLoopBase):
             self._record_to_output(r, i, reward, num_turns, shared_extra, elapsed) for i, r in enumerate(records)
         ]
         return outputs
+
+    def _record_rollout(self, kwargs, sid, result, error, reward, num_turns, elapsed, records=()) -> None:
+        """With rollout_record_dir: one JSON line per rollout, written before group filtering, so every rollout
+        of every task is recorded: the training step, the dataset row's uid and task_id (the payload is the
+        dataset row's), the agent's result, the reward (None if the rollout produced no trajectory), the error,
+        turns and seconds. With rollout_record_trajectories, a line per rollout in the
+        trajectories file too (same session_id): each trace record's tokens decoded, as the model saw and wrote
+        them, with the number of trained tokens."""
+        if not self._record_path:
+            return
+        if self._trajectory_path and records:
+            line = {
+                "session_id": sid,
+                "global_step": int(kwargs.get("global_steps", 0)),
+                "task_id": kwargs.get("task_id"),
+                "reward": reward,
+                "trajectories": [
+                    {"text": self.tokenizer.decode(list(r.token_ids)), "trained_tokens": sum(r.loss_mask)}
+                    for r in records
+                ],
+            }
+            with open(self._trajectory_path, "a") as f:
+                f.write(json.dumps(line, default=str) + "\n")
+        record = {
+            "global_step": int(kwargs.get("global_steps", 0)),
+            "uid": kwargs.get("uid"),
+            "task_id": kwargs.get("task_id"),
+            "session_id": sid,
+            "reward": reward,
+            "error": error,
+            "num_turns": num_turns,
+            "seconds": round(elapsed, 1),
+            "result": result,
+        }
+        with open(self._record_path, "a") as f:
+            f.write(json.dumps(record, default=str) + "\n")
 
     def _reward_extra_info(self, result: dict[str, Any] | None, reward: float) -> dict:
         info: dict[str, float] = dict(self._rei_defaults)
