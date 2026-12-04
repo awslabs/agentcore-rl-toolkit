@@ -11,8 +11,8 @@
 A rollout that uses a separate task sandbox, such as
 [`examples/tmax_agent`](../examples/tmax_agent/README.md), pays the sandbox's cold
 start on its critical path: the harness calls `SandboxClient.start()` and waits for
-AgentCore Runtime to allocate the session, pull the task image, and start sandboxd
-before the agent's first command runs.
+AgentCore Runtime to allocate the session's microVM and start sandboxd before the
+agent's first command runs.
 
 The trainer already knows which tasks come next. RL data sources draw prompts in a
 deterministic order, so the rollouts of the next few batches, and therefore the
@@ -26,28 +26,12 @@ stopped when the rollout ends.
 
 ## Motivation
 
-Sandbox cold start grows with image size and with the number of sessions started at
-once. Measurements from a slime deployment running Terminal-Bench tasks in the
-Harbor format on AgentCore Runtime, one Runtime per task image. That deployment used
-its own in-image command server rather than sandboxd; the session start path is the
-same. The single-start figures were all served by capacity AgentCore had already
-provisioned.
-
-| Measurement | Median | p95 |
-| --- | --- | --- |
-| First start of a microVM session, one at a time (217 Runtimes) | 0.6 s | 1.2 s |
-| microVM session start during a burst of 872 starts | 4.7 s | 16.3 s |
-
-With the look-ahead described here, two batches ahead, the median time a rollout
-waited for its sandbox dropped from 2 s to 0 s. In the same runs, pre-opened
-sessions spent most of their life waiting to be claimed: in one 382-episode run
-about 95% of pre-opened session time was idle. The look-ahead depth trades rollout
-latency against that idle time, so it is a configuration value rather than a fixed
-policy.
-
-The burst case matters most for GRPO: a step submits `batch_size ×
-responses_per_prompt` rollouts at once, so every step starts with a burst of cold
-starts unless they were issued earlier.
+A sandbox start is on the rollout's critical path, and a GRPO step submits
+`batch_size × responses_per_prompt` rollouts at once, so every step begins with a
+burst of starts. The backend's start limiter (`tps_limit` in slime) spreads that
+burst out, which in turn delays the step's last rollouts by up to
+`batch / tps_limit`. Starting the next batch's sessions during the current step
+takes both costs off the critical path.
 
 ### Relation to the OpenHands warm pool
 
@@ -56,6 +40,89 @@ setup before a rollout takes an inference concurrency slot, so setup overlaps
 inference within the current batch. Look-ahead pre-open starts sessions for batches
 that have not been submitted yet. The two compose: pre-open removes the session
 start, and the warm pool hides the remaining in-session setup.
+
+## Measured effect
+
+All measurements are in us-east-2 with sandboxd task images, one Runtime per task.
+
+### Start latency
+
+`SandboxClient.start()` against the 24 task Runtimes of `examples/tmax_agent` and
+60 Terminal-Bench 2.0 task Runtimes, each session stopped once started:
+
+| Starts | TMax p50 / p95 / max | Terminal-Bench 2.0 p50 / p95 / max |
+| --- | --- | --- |
+| First start of each Runtime, 2 per second | 1.47 / 1.60 / 2.8 s | 1.44 / 1.73 / 3.9 s |
+| 64 to 512 at 10 or 12 per second | 1.38–1.41 / 1.51–1.63 / 3.9 s | 1.38–1.40 / 1.46–1.56 / 2.8 s |
+| 872 at 20 per second | 1.38 / 1.50 / 2.5 s | 1.38 / 2.22 / 7.1 s |
+| 872 at 25 per second, the account's session-creation quota | 1.38 / 1.55 / 2.6 s | 1.47 / 5.23 / 17.7 s |
+| 512 issued at once | 6.87 / 30.7 / 45.1 s | 5.72 / 23.4 / 37.7 s |
+
+Paced starts stayed near 1.4 s; issuing a step's starts at once raised the p95 to
+23 to 31 s. A claimed pre-opened session is ready in about 0.12 s. Start latency did
+not depend on image size (1.49 s for a 2 GB image), because image content is
+fetched when a session first reads it. Reading the 2 GB took 324 s in each new
+session, a cost pre-open does not hide (see [Out of scope](#out-of-scope)).
+
+### Step time
+
+A synthetic benchmark isolates the effect on step time. Each step draws a batch of
+rollouts round-robin over the 24 TMax task Runtimes; a rollout claims a session or
+starts one on demand, runs `sleep WORK` in it, and stops it, and steps are separated
+by 30 s standing in for the actor update. With pre-open on, each step announces the
+next (`lookahead_batches: 1`). `paced` passes every start through a 10-per-second
+limiter, as the slime backend does; `burst` uses no limiter. The table reports the
+steady-state step, which both claims pre-opened sessions and pre-opens the next
+batch:
+
+| Rollouts | Starts | Work | Step time, off | Step time, on |
+| --- | --- | --- | --- | --- |
+| 16 | paced | 10 s / 60 s | 13.3 s / 63.3 s | 10.6 s / 60.5 s |
+| 16 | burst | 10 s / 60 s | 12.1 s / 62.2 s | 10.5 s / 60.9 s |
+| 128 | paced | 10 s / 60 s | 24.6 s / 82.8 s | 11.2 s / 68.1 s |
+| 128 | burst | 10 s / 60 s | 23.4 s / 77.1 s | 29.0 s / 78.3 s |
+| 512 | paced | 10 s / 60 s | 63.1 s / 114.1 s | 31.7 s / 113.4 s |
+| 512 | burst | 10 s / 60 s | 53.2 s / 111.7 s | 62.9 s / 134.6 s |
+
+With paced starts, pre-open shortened steps of 128 or more rollouts by up to half.
+At 16 rollouts it saved only the start itself. At 512 rollouts with 10 s of work,
+the previous step was shorter than the window's 51 s of starts, so 400 of 512
+claims found a ready session.
+
+With burst starts, pre-open made larger steps slower although every claim found a
+ready session: the current rollouts' `exec` and stop calls took longer while the
+next batch's sessions were starting. The same slowdown erased the gain at 512
+rollouts with 60 s of work and paced starts, where their p95 rose from 62 s to 89 s
+(66 s in the final step, which pre-opens nothing). Two of 15,746 starts failed with
+`ThrottlingException` after retries; their rollouts started on demand.
+
+### Training runs
+
+slime GRPO with Qwen3-4B at 16 rollouts per step. Starts are a small share of
+these steps, so step time did not change, while idle pre-opened time grew with
+depth. Terminal-Bench 2.0 microVM subsets, 10 steps of 11 to 14 minutes (median
+step time 693 to 840 s, no trend by depth):
+
+| `lookahead_batches` | Median wait | Max wait, steps 2+ | Idle share of pre-opened time |
+| --- | --- | --- | --- |
+| off | 1.43 s | 1.77 s | none |
+| 1 | 0.13 s | 0.20 s | 90% |
+| 2 | 0.12 s | 0.16 s | 94% |
+| 4 | 0.12 s | 0.20 s | 97% |
+
+TMax tasks, 9 steps of 7 to 8 minutes, with the per-task `max_idle_s` described
+under [Session lifetime](#session-lifetime):
+
+| `lookahead_batches` | Median start | Claim hits | Step time, mean ± sd | Idle pre-opened session-hours |
+| --- | --- | --- | --- | --- |
+| off | 1.42 s | none | 460 ± 128 s | 0 |
+| 1 | 0.12 s | 128 of 152 | 500 ± 166 s | 17.9 |
+| 2 | 0.12 s | 128 of 152 | 429 ± 64 s | 27.6 |
+| 4 | 0.12 s | 128 of 152 | 479 ± 102 s | 55.6 |
+
+The 24 misses per TMax run are the first step's 16 rollouts, which have no
+look-ahead window, and the 8 evaluation rollouts, whose data source does not
+pre-open.
 
 ## Scope
 
@@ -178,8 +245,8 @@ idle while it waits. No heartbeat is needed.
 The Runtime's `maxLifetime` counts from the session's start, not from its claim, so
 time spent waiting unclaimed shortens the rollout's time in the session. A session
 that reaches `maxLifetime` mid-rollout is terminated, and the next call under its ID
-starts a new, empty session. Without a limit, the TMax depth-4 run claimed sessions
-that had waited up to 3380 s against a 3600 s `maxLifetime`. Three of its rollouts
+starts a new, empty session. Without a limit, a depth-4 run on Terminal-Bench 2.0
+tasks claimed sessions that had waited up to 3380 s against a 3600 s `maxLifetime`. Three of its rollouts
 failed when their sessions expired.
 
 The pre-opener therefore takes `max_idle_s`, the longest a session may exist before a
@@ -189,9 +256,9 @@ session has at least `maxLifetime - max_idle_s` left. In the slime backend,
 `max_idle_s` defaults to each task Runtime's `maxLifetime` minus the rollout budget,
 the longest a rollout holds its sandbox. The budget is `rollout_budget_s`, plus the
 sum of the payload fields named in `rollout_budget_paths` when that is set, so tasks
-with different timeouts get different budgets. On the TMax training subset, verifier
-timeouts range from 600 s to 3600 s. One fixed budget large enough for the longest
-verifier leaves 38 of 44 task Runtimes no idle time at all. Without
+with different timeouts get different budgets. On the Terminal-Bench 2.0 training
+subset, verifier timeouts range from 600 s to 3600 s. One fixed budget large enough
+for the longest verifier leaves 38 of 44 task Runtimes no idle time at all. Without
 `rollout_budget_paths`, the budget defaults to `max_rollout_time`. The pre-opener
 reads `maxLifetime` once per Runtime. A Runtime whose lifetime cannot be
 read, or whose limit is zero or less, is not pre-opened, and its rollouts start
@@ -316,6 +383,9 @@ while idle; sandboxd's session hold already keeps the session `HealthyBusy`.
 - **verl.** verl's dataloader owns prompt order. An integration needs either a
   sampler that exposes the next batches or a hook in `AgentCoreAgentLoop` that sees
   the batch before its rollouts start. `SandboxPreopener` itself is trainer-neutral.
+- **Warming the session.** A pre-opened session could also read the task's large
+  files before its claim, which would hide the lazy image fetch measured above. This
+  needs a per-task way to name those files.
 - **Harness sessions.** The harness session has its own cold start. Pre-opening it
   needs a way to start an `AgentCoreRuntimeApp` session without invoking the
   entrypoint and to keep it from being reclaimed while idle.
@@ -324,18 +394,12 @@ while idle; sandboxd's session hold already keeps the session `HealthyBusy`.
 
 - **Default depth.** Pre-open stays opt-in through the `sandbox_preopen` block, and
   `lookahead_batches` defaults to 1 within it. One batch ahead hides any start that
-  takes less than a step. Each extra batch adds a step of idle time per session. A
-  10-step sweep on the Terminal-Bench 2.0 microVM subsets (16 rollouts per step,
-  1.4 s median on-demand starts, 11 to 14-minute steps) measured:
-
-  | `lookahead_batches` | Median wait | Max wait, steps 2+ | Idle share of pre-opened time |
-  | --- | --- | --- | --- |
-  | off | 1.43 s | 1.77 s | none |
-  | 1 | 0.13 s | 0.20 s | 90% |
-  | 2 | 0.12 s | 0.16 s | 94% |
-  | 4 | 0.12 s | 0.20 s | 97% |
-
-  Depths past one did not shorten the wait further. Median step time ranged from
-  693 s to 840 s across the four runs with no trend by depth. Whether a deeper window
-  pays off when starts approach the step time, for example GPU sandboxes, is not yet
-  measured.
+  takes less than a step, and each extra batch adds a step of idle time per session
+  (see [Training runs](#training-runs)). Whether a deeper window pays off when
+  starts approach the step time, for example GPU sandboxes, is not yet measured.
+- **Interference with in-flight rollouts.** In the [step benchmark](#step-time),
+  rollouts' `exec` and stop calls slowed while the next batch's sessions were
+  starting, most at 512 rollouts and with unpaced starts. Whether this comes from
+  service-side start throughput or from the client is not yet measured. If it is
+  service-side, the pre-opener could spread the window's starts over the expected
+  step time instead of issuing them as fast as the limiter allows.
