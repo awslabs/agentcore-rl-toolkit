@@ -1,0 +1,13 @@
+**
+!pyproject.toml
+!README.md
+!src/
+!src/**
+!apps/
+!apps/*.py
+!data/
+!data/hscodecomp/
+!data/hscodecomp/rulings/
+!data/hscodecomp/rulings/rulings.jsonl
+**/__pycache__
+**/*.pyc
