@@ -83,7 +83,8 @@ agentcore add runtime --name strands_appworld_agent --language python \
   --network-config '{"vpcId":"vpc-xxxxxxxxxxxxxxxxx","subnets":["subnet-xxxxxxxxxxxxxxxxx"],"securityGroups":["sg-xxxxxxxxxxxxxxxxx"]}' \
   --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'
 agentcore deploy
-agentcore status
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "strands_appworld_agent") | .arn'
+cd ..   # back to the example directory
 ```
 
 For a publicly reachable inference server, use `--network-mode PUBLIC` without

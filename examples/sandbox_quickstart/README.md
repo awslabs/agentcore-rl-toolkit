@@ -42,14 +42,15 @@ agentcore add runtime --name sandbox_quickstart --language python \
   --network-mode PUBLIC \
   --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'
 agentcore deploy
-agentcore status
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "sandbox_quickstart") | .arn'
+cd ..   # back to the example directory
 ```
 
 The [Dockerfile](Dockerfile) copies the binary from step 1 and starts it; the
 image installs no Python dependencies, and `--language python` only selects the
 CLI's Runtime template. The project directory `sandboxquickstart/` is excluded from the image by the example's `.dockerignore`. See [Deploy an example](../../docs/site/src/content/docs/guides/installation.md#deploy-an-example) for what these commands create and [Remove a deployment](../../docs/site/src/content/docs/guides/installation.md#remove-a-deployment) for teardown.
 
-Set `SANDBOX_RUNTIME_ARN` to the Runtime ARN that `agentcore status` prints. After changing
+Set `SANDBOX_RUNTIME_ARN` to the Runtime ARN that the `agentcore status --json` command above prints. After changing
 `sandboxd`, rebuild the binary and rerun `agentcore deploy` from `sandboxquickstart/`.
 
 The caller also needs IAM permissions for `bedrock-agentcore:InvokeAgentRuntime`,

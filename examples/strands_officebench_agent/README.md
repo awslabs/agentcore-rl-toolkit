@@ -73,7 +73,8 @@ agentcore add runtime --name strands_officebench_agent --language python \
   --network-mode PUBLIC \
   --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'
 agentcore deploy
-agentcore status
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "strands_officebench_agent") | .arn'
+cd ..   # back to the example directory
 ```
 
 For a private vLLM server, replace `--network-mode PUBLIC` with its VPC settings:
@@ -95,7 +96,7 @@ Copy the config template and fill in the `agent_arn` (and any eval settings the 
 ```bash
 cp config.example.toml config.toml
 # Edit config.toml:
-#   agentcore.agent_arn = "<the Runtime ARN agentcore status printed>"
+#   agentcore.agent_arn = "<the Runtime ARN printed by agentcore status --json>"
 #   eval.s3_input_bucket / model_id / base_url
 ```
 

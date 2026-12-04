@@ -49,11 +49,13 @@ hero:
           <pre class="hero-code"><code><span class="ln"><span style="color:#6a9955"># Install the AgentCore CLI</span></span>
       <span class="ln">npm install -g @aws/agentcore</span>
       <span class="ln"></span>
+      <span class="ln">echo <span style="color:#ce9178">"myagent/"</span> &gt;&gt; .dockerignore  <span style="color:#6a9955"># keep the project out of the image</span></span>
       <span class="ln">agentcore create --name myagent --skip-git &amp;&amp; cd myagent</span>
       <span class="ln">agentcore add runtime --name agent --language python \</span>
       <span class="ln">  --build-config <span style="color:#ce9178">'{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'</span></span>
       <span class="ln"></span>
-      <span class="ln">agentcore deploy &amp;&amp; agentcore status</span>
+      <span class="ln">agentcore deploy</span>
+      <span class="ln">agentcore status --json | jq -r <span style="color:#ce9178">'.resources[] | select(.name == "agent") | .arn'</span></span>
       <span class="ln"></span>
       <span class="ln"><span style="color:#6a9955"># → arn:aws:bedrock-agentcore:us-west-2:...</span></span></code></pre>
         </div>

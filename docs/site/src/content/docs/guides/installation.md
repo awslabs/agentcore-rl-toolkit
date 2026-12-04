@@ -74,24 +74,34 @@ and its existing Dockerfile, so no example code moves. From the example
 directory:
 
 ```bash
+printf '\n<project>/\n' >> .dockerignore   # exclude the project from the build context
 agentcore create --name <project> --skip-git
 cd <project>
 agentcore add runtime --name <runtime> --language python \
   --network-mode PUBLIC \
   --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'
 agentcore deploy
-agentcore status
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "<runtime>") | .arn'
+cd ..   # back to the example directory
 ```
 
 - `buildContextPath` is relative to the project directory, so `..` is the
   example directory. `dockerfile` is relative to that build context, and the
   Dockerfile's `CMD` selects the app that starts.
-- Each example's `.dockerignore` excludes its project directory, so the
-  project's own files do not reach the image.
+- The first line adds the project directory to the example's `.dockerignore`.
+  Do it before the first deploy: the project and its deployment state sit
+  inside the build context, and examples that use `COPY . .` would otherwise
+  bake them into the image on redeploy. The example READMEs use fixed project
+  names that their `.dockerignore` files already exclude, so skip that line
+  when you keep those names. Any other name needs the line.
 - `add runtime` also writes an unused `app/<runtime>/` directory with notes for
   writing a new agent; the Runtime does not build from it.
-- `agentcore status` prints the deployed Runtime's ARN, which evaluation and
-  training take as the agent ARN.
+- In an interactive terminal, `agentcore status` opens a status tree of
+  resource names and deployment states. `agentcore status --json` prints
+  `resources[]` entries with `resourceType`, `name`, `deploymentState`, and
+  (once deployed) `arn`; the `jq` filter selects the named runtime's `arn`,
+  which evaluation and training take as the agent ARN. Without `jq`, open the
+  runtime's detail screen in the interactive tree.
 - To redeploy after changing the example, run `agentcore deploy` again from the
   project directory.
 

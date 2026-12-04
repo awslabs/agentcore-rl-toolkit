@@ -76,6 +76,7 @@ Invoke the deployed endpoint with a prompt, from `strandsmath/`:
 ```bash
 agentcore invoke --runtime strands_math_agent_basic --payload \
   '{"prompt": "Toula went to the bakery and bought various types of pastries. She bought 3 dozen donuts which cost $68 per dozen, 2 dozen mini cupcakes which cost $80 per dozen, and 6 dozen mini cheesecakes for $55 per dozen. How much was the total cost?"}'
+cd ..   # back to the example directory
 ```
 
 ## Run RL App Locally with a vLLM Server
@@ -128,11 +129,12 @@ agentcore add runtime --name strands_math_agent_rl --language python \
   --network-config '{"vpcId":"vpc-xxxxxxxxxxxxxxxxx","subnets":["subnet-xxxxxxxxxxxxxxxxx"],"securityGroups":["sg-xxxxxxxxxxxxxxxxx"]}' \
   --build-config '{"build":"Container","buildContextPath":"..","dockerfile":".bedrock_agentcore/strands_math_agent_rl/Dockerfile"}'
 agentcore deploy
-agentcore status
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "strands_math_agent_rl") | .arn'
+cd ..   # back to the example directory
 ```
 
 The Runtime builds with the [RL Dockerfile](.bedrock_agentcore/strands_math_agent_rl/Dockerfile).
-Set `AGENT_RUNTIME_ARN` to the Runtime ARN that `agentcore status` prints. For a publicly
+Set `AGENT_RUNTIME_ARN` to the Runtime ARN that the `agentcore status --json` command above prints. For a publicly
 reachable model endpoint, use `--network-mode PUBLIC` without `--network-config`.
 In VPC mode the image also builds in those subnets, so they need outbound access
 for dependencies. Run `agentcore deploy` again for subsequent deployments; it

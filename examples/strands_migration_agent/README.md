@@ -213,7 +213,8 @@ agentcore add runtime --name strands_migration_agent --language python \
   --network-config '{"vpcId":"vpc-xxxxxxxxxxxxxxxxx","subnets":["subnet-xxxxxxxxxxxxxxxxx"],"securityGroups":["sg-xxxxxxxxxxxxxxxxx"]}' \
   --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'
 agentcore deploy
-agentcore status
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "strands_migration_agent") | .arn'
+cd ..   # back to the example directory
 ```
 
 For a publicly reachable inference server, use `--network-mode PUBLIC` without
@@ -225,7 +226,7 @@ If using the CodeArtifact mirror, also pass its settings to `add runtime`:
   --environment-variables '{"CODEARTIFACT_DOMAIN":"migration-aws-maven-mirror","CODEARTIFACT_OWNER":"123456789012","CODEARTIFACT_REPO":"maven-central-cache"}' \
 ```
 
-Set `AGENT_RUNTIME_ARN` to the Runtime ARN that `agentcore status` prints. Run
+Set `AGENT_RUNTIME_ARN` to the Runtime ARN that the `agentcore status --json` command above prints. Run
 `agentcore deploy` again from `migrationbench/` to redeploy after source changes.
 The project directory `migrationbench/` is excluded from the image by the example's `.dockerignore`. See [Deploy an example](../../docs/site/src/content/docs/guides/installation.md#deploy-an-example) for what these commands create and [Remove a deployment](../../docs/site/src/content/docs/guides/installation.md#remove-a-deployment) for teardown. Delete the inline policies below with
 `aws iam delete-role-policy` before removing the deployment.

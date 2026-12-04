@@ -93,10 +93,13 @@ setting `buildContextPath` to `..` and `dockerfile` to the example's
 Dockerfile. Run `agentcore deploy` from that project directory. Keep the
 project for redeployment; `agentcore/agentcore.json` holds the Runtime
 configuration and `agentcore/aws-targets.json` the target account and region.
-The example's `.dockerignore` excludes the project directory from the image.
-When testing from a staged directory, create the project inside it and keep
-that exclusion. Use a distinct project name per deployment in an account and
-Region; the CloudFormation stack is named after the project.
+The example's `.dockerignore` excludes the project directory from the image;
+if you choose another project name, add it to `.dockerignore` before the first
+deploy. When testing from a staged directory, create the project inside it and
+keep that exclusion. Read the Runtime ARN with `agentcore status --json | jq -r
+'.resources[] | select(.resourceType == "runtime" and .name == "<runtime>") |
+.arn'`, then return to the example directory before running its other
+commands. Use a distinct project name per deployment in an account and Region; the CloudFormation stack is named after the project.
 
 The Dockerfile named in `--build-config` is used as is, and its CMD controls
 startup. Preserve it when staging a test. For Math, the basic and RL apps use
