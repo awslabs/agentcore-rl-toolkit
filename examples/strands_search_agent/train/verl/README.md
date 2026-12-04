@@ -16,9 +16,9 @@ Install the root package's verl environment on every Ray node, using Python 3.12
 uv sync --python 3.12 --extra verl
 ```
 
-Deploy the HSCodeComp agent ([Deploy](../../README.md#deploy)) in a VPC that reaches the rollout gateway ports on
-every Ray node; see
-[rollout networking](../../../../src/agentcore_rl_toolkit/backends/verl/README.md#rollouts-and-trajectory-capture).
+Deploy the [HSCodeComp agent](../../README.md#hscodecomp) in a VPC that reaches the rollout gateway ports on every Ray
+node; see [rollout
+networking](../../../../src/agentcore_rl_toolkit/backends/verl/README.md#rollouts-and-trajectory-capture).
 
 ### Data
 

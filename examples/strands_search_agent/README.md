@@ -48,70 +48,39 @@ applies to its results.
 
 ## HSCodeComp
 
-Given an e-commerce product listing (title, attributes, price, category path), the agent classifies the product into
-its 10-digit US HTS code. The reward is 1 if the code matches the gold code, else 0. The agent has seven tools
-(`tools.py`):
-- `web_search`, through the search gateway.
-- `web_extract`, an HTTP fetch with text extraction (HTML, PDF, JSON). U.S. Customs rulings come from the CROSS API.
-- `get_hs_subcategories`, `get_hs_code_info` and `validate_hs_code`, over the HTS 2025 Revision 15 tables baked into
-  the image.
-- `search_rulings` and `read_ruling`, a BM25 search over a local corpus of CBP rulings baked into the image.
+Given an e-commerce product listing, the agent classifies the product into its 10-digit US HTS code; the reward is 1
+if the code matches the gold code, else 0. The system prompt is HSCodeComp's, with the General Rules of
+Interpretation (translated from Chinese); 40 turns, 8K output tokens per turn, 128K context. The seven tools
+(`tools.py`) are `web_search` (the search gateway), `web_extract`, three tools over the HTS 2025 Revision 15 tables,
+and `search_rulings` / `read_ruling`, a BM25 search over a local corpus of CBP rulings. Searches exclude
+huggingface.co and the benchmark's repository; an unavailable search gateway fails the rollout.
 
-### Protocol
-
-The system prompt is HSCodeComp's, with the General Rules of Interpretation (`prompts/`, translated from Chinese);
-40 turns, 8K output tokens per turn, 128K context, tool output cut at 20,000 characters. There is no forced answer: an
-episode that runs out of turns or context has no answer. The reward is HSCodeComp's rule (`reward.py`): the first
-`\boxed{...}` with at least 10 characters, compared digit by digit. Leakage control:
-searches exclude huggingface.co, and results under github.com/AIDC-AI are dropped. A throttled search is retried with
-backoff; an unavailable search gateway fails the rollout.
-
-### Run locally
-
-With AWS credentials for Bedrock and the gateway, and the ruling corpus in `data/hscodecomp/rulings/` (see Deploy):
+The image includes the ruling corpus: put `rulings.jsonl` (one CBP ruling per line: `{"number", "date", "tariff":
+[10-digit codes], "subject", "text"}`) in `data/hscodecomp/rulings/` first.
 
 ```bash
+# Run locally (AWS credentials for Bedrock and the gateway)
 export SEARCH_GATEWAY_URL=https://GATEWAY_ID.gateway.bedrock-agentcore.REGION.amazonaws.com/mcp
 python test_local.py --benchmark hscodecomp --tasks tasks.jsonl --model_id us.anthropic.claude-opus-5 \
   --bedrock_fields '{"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}'
-```
 
-Without `--base_url`, `model_id` is a Bedrock model and `bedrock_fields` its additional request fields (e.g.
-`'{"reasoning": {"effort": "high"}}'` for `us.openai.gpt-6-astra`). With `--base_url`, the model is served by an
-OpenAI-compatible endpoint (vLLM, or the rollout gateway during training).
-
-### Deploy
-
-The image (`Dockerfile`) includes the ruling corpus: put `rulings.jsonl` (one CBP ruling per line:
-`{"number", "date", "tariff": [10-digit codes], "subject", "text"}`) in `data/hscodecomp/rulings/` first.
-
-```bash
+# Deploy and evaluate
 uv tool install bedrock-agentcore-starter-toolkit
-
 agentcore configure --entrypoint apps/hscodecomp.py --name strands_search_agent_hscodecomp \
   --requirements-file pyproject.toml --deployment-type container --protocol HTTP \
   --disable-memory --non-interactive
 agentcore deploy --agent strands_search_agent_hscodecomp \
   --env SEARCH_GATEWAY_URL=https://GATEWAY_ID.gateway.bedrock-agentcore.REGION.amazonaws.com/mcp
-```
-
-The runtime's execution role needs `bedrock-agentcore:InvokeGateway` on the gateway and Bedrock model access for
-Bedrock models. For training or a self-hosted inference server, add the VPC flags (`--vpc --subnets ...
---security-groups ...`) of a network that reaches it. Without `SEARCH_GATEWAY_URL`, every rollout that searches fails.
-
-### Evaluate
-
-```bash
 cp config.example.toml config.toml        # set agent_arn and the model
-
 python evaluate.py --tasks tasks.jsonl --repeats 4 --exp_id opus5 --max_concurrent 32
 ```
 
-`tasks.jsonl` holds one payload per line (`{"task_id", "question", "gold"}`; see the
-[data format](train/verl/README.md#data)). Records go to `$TMPDIR/strands_search_agent-evaluations/<exp_id>.jsonl`;
-the summary line is the mean reward.
-
-To train Qwen3.6-27B and evaluate its checkpoints, see the [verl GRPO recipe](train/verl/README.md).
+The runtime's execution role needs `bedrock-agentcore:InvokeGateway` on the gateway and Bedrock model access. For
+training or a self-hosted inference server, add the VPC flags (`--vpc --subnets ... --security-groups ...`) of a
+network that reaches it. `tasks.jsonl` holds one payload per line ([data format](train/verl/README.md#data));
+`--base_url` selects an OpenAI-compatible endpoint (vLLM) instead of a Bedrock model. Records go to
+`$TMPDIR/strands_search_agent-evaluations/<exp_id>.jsonl`. To train Qwen3.6-27B, see the
+[verl GRPO recipe](train/verl/README.md).
 
 ## Layout
 
