@@ -49,6 +49,31 @@ The burst case matters most for GRPO: a step submits `batch_size ×
 responses_per_prompt` rollouts at once, so every step starts with a burst of cold
 starts unless they were issued earlier.
 
+### Measured benefit
+
+Start latency in us-east-2, measured with `SandboxClient.start()` against 60
+Terminal-Bench 2.0 task Runtimes, each session stopped once started:
+
+| Starts | p50 | p95 | Max |
+| --- | --- | --- | --- |
+| First start of each Runtime, 2 per second | 1.44 s | 1.73 s | 3.9 s |
+| 64 to 512 at 10 or 12 per second | 1.38 to 1.40 s | 1.46 to 1.56 s | 2.8 s |
+| 872 at 20 per second | 1.38 s | 2.22 s | 7.1 s |
+| 872 at 25 per second, the account's session-creation quota | 1.47 s | 5.23 s | 17.7 s |
+| 512 issued at once | 5.72 s | 23.4 s | 37.7 s |
+
+Start latency did not depend on image size: a Runtime created from a 2 GB image
+started its first session in 1.49 s. Image content is fetched when a session first
+reads it, so the cost of a large image falls on the rollout's commands instead.
+Reading the 2 GB took 324 s in each new session and 0.7 s on a second read.
+Pre-open does not hide that cost, because it only starts the session.
+
+So pre-open removes about 1.4 s from each rollout at moderate start rates, and up
+to tens of seconds when a step starts sessions near the account's quota. Because
+the starts move off the critical path, the trainer can also issue them earlier at
+a lower rate. On TMax at 16 rollouts per step, with 11 to 14-minute steps, it did
+not change step time measurably (see [Open questions](#open-questions)).
+
 ### Relation to the OpenHands warm pool
 
 The [OpenHands SWE-Gym example](../examples/openhands_swe_agent/README.md) runs task
@@ -316,6 +341,9 @@ while idle; sandboxd's session hold already keeps the session `HealthyBusy`.
 - **verl.** verl's dataloader owns prompt order. An integration needs either a
   sampler that exposes the next batches or a hook in `AgentCoreAgentLoop` that sees
   the batch before its rollouts start. `SandboxPreopener` itself is trainer-neutral.
+- **Warming the session.** A pre-opened session could also read the task's large
+  files before its claim, which would hide the lazy image fetch measured above. This
+  needs a per-task way to name those files.
 - **Harness sessions.** The harness session has its own cold start. Pre-opening it
   needs a way to start an `AgentCoreRuntimeApp` session without invoking the
   entrypoint and to keep it from being reclaimed while idle.
