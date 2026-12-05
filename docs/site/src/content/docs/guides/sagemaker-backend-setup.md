@@ -168,6 +168,7 @@ chat_template_kwargs: {}     # passed to apply_chat_template, e.g. {enable_think
 save_every: -1               # -1 = only at the end
 save_weights_at_end: false   # also publish an inference-ready model package
 train_op_timeout: 600.0      # seconds to wait on each forward_backward / optim_step / save
+max_budget_usd: null         # train_grpo only: checkpoint and stop once BillableTokenUsage at list price reaches this
 
 # --- Rollout ---
 max_rollout_time: 1800.0     # per-rollout deadline, seconds
@@ -220,6 +221,49 @@ package ARN you can feed back as `resume_from_model_package`; set
 Metrics go to the console and, if `wandb_project` is set, to Weights & Biases:
 `sampler/mean_reward`, `sampler/num_datums`, `time/rollout`, `time/train`,
 `eval/accuracy`, plus the SDK's own `train/*` metrics.
+
+## Budget
+
+Set `max_budget_usd` to stop a run at a dollar amount. After every step the loop reads the session's billed tokens
+(`DescribeTrainingSession`), prices them at the model's public list price, and logs the spend and the projection
+for the whole run:
+
+```text
+step 12 | spent $3.1200 | projected $26.0000 for 100 steps | budget $25.0000
+```
+
+- At 80% of the budget the line is logged once as a warning, ending `| 80% of budget used`.
+- At 100% the loop saves a checkpoint with `save_state()`, logs
+  `Stopping: spent $S of the $B budget after N steps; resume from <model package ARN>`, and exits cleanly.
+  Resume with `resume_from_model_package` set to that ARN.
+- When the run ends, at the budget or not, the loop stops the session first, so nothing more is billed. It then
+  reads the session's usage for up to 5 minutes, because the counter updates about once a minute and the last step
+  may not be counted yet, and logs `Final spend: $S at list price`. If the count is still changing after 5 minutes it
+  logs `Spend so far: $S at list price; usage was still being counted after 300 s, so the bill can be higher`.
+- With `wandb_project` set, `budget/spent_usd` and `budget/projected_usd` are logged every step.
+
+Prices are looked up before the session is created, so a run fails at once and costs nothing when the AWS Price List
+can't be reached (the role needs `pricing:GetProducts`) or has no list price for the model yet; the error says which.
+Leave `max_budget_usd` unset (`null`) to turn the check off.
+
+Recommendations:
+
+- **Set `max_budget_usd` at about 90% of what you can spend.** The check runs after each step, so the step that
+  crosses the budget completes and is billed before the loop stops.
+- **Plan the budget from an estimate.** A `sagemaker-train` release that includes `sagemaker.train.budget` has
+  `estimate_cost()`, which gives the most a run can cost before launch, and `TrainingClient.run_pilot()`, which
+  samples your first few prompts on the session without training, so you see real response lengths. Pass the pilot
+  to `estimate_cost(pilot=...)` for a range. For an agent loop, treat the projection after the
+  first few steps as the estimate: an agent calls the model several times per rollout, which an estimate made
+  before launch cannot see.
+- **Read the projection, not only the spend.** It assumes later steps cost what the steps so far cost on average.
+  If answers grow as training runs, the projection rises; act on it before the budget stop does.
+- Spend counts only the training session's tokens. The agent runtime, the rollout environment, and any model your
+  agent calls outside the session bill separately.
+- Spend uses public list prices. Credits, discounts and private pricing are not applied, so if you pay less, your
+  bill is lower than the spend shown and the budget stops early.
+- The budget is a planning tool that runs in this open-source loop in your account. It is not a guarantee of your
+  bill.
 
 ## Notes and current limits
 
