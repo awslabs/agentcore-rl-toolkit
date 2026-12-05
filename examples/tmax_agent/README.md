@@ -81,6 +81,7 @@ Each rollout ends with one JSON line in the harness runtime log:
 | `event` | `tmax_rollout` |
 | `task_id`, `session_id`, `source` | Task and sandbox session |
 | `reward`, `stop_reason`, `error`, `steps`, `duration_s` | Outcome |
+| `sandbox_start_s` | Time `SandboxClient.start()` took; `null` if the start failed |
 | `verifier_exit_code`, `verifier_timed_out`, `verifier_stdout`, `verifier_stderr` | Verifier result |
 | `trace_id` | Trace of this rollout in `aws/spans` |
 

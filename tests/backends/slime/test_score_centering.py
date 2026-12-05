@@ -84,7 +84,9 @@ class _FakeGateway:
 @pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.asyncio
 async def test_generate_requests_sampler_heads_with_score_centering(monkeypatch, make_sample, enabled):
-    service = SimpleNamespace(gateway=_FakeGateway([_record([], loss_mask=[0] * 5)]), base_url="u", model_id="m")
+    service = SimpleNamespace(
+        gateway=_FakeGateway([_record([], loss_mask=[0] * 5)]), base_url="u", model_id="m", preopener=None
+    )
     monkeypatch.setattr(rollout, "AgentCoreRLService", lambda args: service)
 
     async def run_agent(service, sid, task):
@@ -187,3 +189,22 @@ def test_agent_overrides_that_change_the_distribution_are_rejected(slime_sample)
     for override in ({"temperature": 0.7}, {"top_p": 0.9}, {"top_k": 20}):
         with pytest.raises(ValueError, match="Score centering"):
             validate({"temperature": 1.0, "top_p": 1.0, "top_k": -1, **override})
+
+
+@pytest.mark.parametrize(("context_length", "expected"), [(16384, 16378), (12288, 12282), (None, 0)])
+@pytest.mark.asyncio
+async def test_generate_passes_engine_context_length_to_gateway(monkeypatch, make_sample, context_length, expected):
+    service = SimpleNamespace(
+        gateway=_FakeGateway([_record([], loss_mask=[0] * 5)]), base_url="u", model_id="m", preopener=None
+    )
+    monkeypatch.setattr(rollout, "AgentCoreRLService", lambda args: service)
+
+    async def run_agent(service, sid, task):
+        return {"reward": 1.0}, None
+
+    monkeypatch.setattr(rollout, "_run_agent", run_agent)
+    args = _args(use_score_centering=False, sglang_context_length=context_length)
+    await rollout.generate(args, make_sample(index=0, metadata={"payload": {"q": 1}}), {"temperature": 1.0})
+
+    (session,) = service.gateway.sessions.values()
+    assert session["max_context_tokens"] == expected

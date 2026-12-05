@@ -5,6 +5,7 @@ owns foreground/background commands and their persisted results.
 """
 
 from .client import ExecError, ExecHandle, ExecTimeoutError, Sandbox, SandboxClient
+from .preopen import ClaimedSession, SandboxPreopener, max_idle_from_lifetime
 from .types import ExecResult, SandboxProtocolError
 
 __all__ = [
@@ -15,4 +16,7 @@ __all__ = [
     "ExecError",
     "ExecTimeoutError",
     "SandboxProtocolError",
+    "SandboxPreopener",
+    "max_idle_from_lifetime",
+    "ClaimedSession",
 ]
