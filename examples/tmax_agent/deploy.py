@@ -10,13 +10,37 @@
 
 import argparse
 import json
+import threading
 import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import boto3
 
 from agentcore_rl_toolkit.concurrency.rate_limiter import LocalRateLimiter
+
+
+def write_json(path, value):
+    """Replace ``path`` atomically, so an interrupted write never leaves a truncated manifest."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(value, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def find_runtime(client, name):
+    """The ARN of the runtime named ``name``, or None."""
+    kwargs = {}
+    while True:
+        page = client.list_agent_runtimes(**kwargs)
+        for runtime in page.get("agentRuntimes", []):
+            if runtime["agentRuntimeName"] == name:
+                if runtime.get("status") == "DELETING":
+                    raise RuntimeError(f"Runtime {name} is still being deleted; retry when it is gone")
+                return runtime["agentRuntimeArn"]
+        if not page.get("nextToken"):
+            return None
+        kwargs["nextToken"] = page["nextToken"]
 
 
 def ensure_runtime(client, name, image, role, network, env, *, runtime_arn=None, max_lifetime=3600, serving_port=None):
@@ -31,6 +55,8 @@ def ensure_runtime(client, name, image, role, network, env, *, runtime_arn=None,
     }
     if serving_port is not None:
         desired["protocolConfiguration"]["port"] = serving_port
+    # A manifest without the ARN may still name a runtime deployed earlier.
+    runtime_arn = runtime_arn or find_runtime(client, name)
     if runtime_arn:
         runtime_id = runtime_arn.rsplit("/", 1)[-1]
         current = client.get_agent_runtime(agentRuntimeId=runtime_id)
@@ -64,13 +90,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=1, help="task runtimes deployed concurrently")
     args = parser.parse_args()
     config = tomllib.loads(args.config.read_text())
     manifest = json.loads(args.manifest.read_text())
     client = boto3.client("bedrock-agentcore-control", region_name=config["region"])
     limiter = LocalRateLimiter(tps_limit=1)
-    # Gate every HTTP attempt, including SDK retries.
-    client.meta.events.register("before-send.*.*", lambda **kwargs: limiter.wait_sync())
+    limiter_lock = threading.Lock()
+
+    def wait(**kwargs):
+        with limiter_lock:
+            limiter.wait_sync()
+
+    # Gate every HTTP attempt, including SDK retries, across all deploy threads.
+    client.meta.events.register("before-send.*.*", wait)
     harness_network = {
         "networkMode": "VPC",
         "networkModeConfig": {"subnets": config["subnets"], "securityGroups": config["harness_security_groups"]},
@@ -80,7 +113,7 @@ def main():
         "networkModeConfig": {"subnets": config["subnets"], "securityGroups": config["task_security_groups"]},
     }
     max_lifetime = max(
-        3600, *(int(task["agent_timeout"] + task["verifier_timeout"]) + 300 for task in manifest["tasks"])
+        [3600, *(int(task["agent_timeout"] + task["verifier_timeout"]) + 300 for task in manifest["tasks"])]
     )
     manifest["harness_arn"] = ensure_runtime(
         client,
@@ -92,9 +125,11 @@ def main():
         runtime_arn=manifest.get("harness_arn"),
         max_lifetime=max_lifetime,
     )
-    args.manifest.write_text(json.dumps(manifest, indent=2) + "\n")
-    for task in manifest["tasks"]:
-        task["runtime_arn"] = ensure_runtime(
+    write_json(args.manifest, manifest)
+    manifest_lock = threading.Lock()
+
+    def deploy_task(task):
+        arn = ensure_runtime(
             client,
             (config["name"] + "_" + task["task_id"]).replace("-", "_"),
             task["image_uri"],
@@ -105,7 +140,13 @@ def main():
             max_lifetime=max(3600, int(task["agent_timeout"] + task["verifier_timeout"]) + 300),
             serving_port=task.get("serving_port"),
         )
-        args.manifest.write_text(json.dumps(manifest, indent=2) + "\n")
+        with manifest_lock:
+            task["runtime_arn"] = arn
+            write_json(args.manifest, manifest)
+
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        # list() re-raises the first deploy failure after the others finish.
+        list(pool.map(deploy_task, manifest["tasks"]))
 
 
 if __name__ == "__main__":

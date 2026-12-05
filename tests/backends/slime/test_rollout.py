@@ -338,3 +338,30 @@ def test_to_sample_maps_record_fields(make_sample):
     assert out.response == "hello"
     assert out.metadata["acr_session_id"] == "sid-1"
     assert out.metadata["k"] == "v"
+
+
+def test_service_passes_chat_template_kwargs_to_the_gateway_renderer(monkeypatch):
+    rollout_mod = rollout
+    seen = {}
+
+    def fake_renderer(tokenizer, chat_template_kwargs=None):
+        seen["kwargs"] = chat_template_kwargs
+        return "renderer"
+
+    server = SimpleNamespace(base_url="http://gw/v1", start=lambda: None)
+    monkeypatch.setattr(rollout_mod, "load_tokenizer", lambda *a, **k: "tok")
+    monkeypatch.setattr(rollout_mod, "HfTemplateRenderer", fake_renderer)
+    monkeypatch.setattr(rollout_mod, "RolloutGateway", lambda **k: "gateway")
+    monkeypatch.setattr(rollout_mod, "SglangHttpBackend", lambda url: "backend")
+    monkeypatch.setattr(rollout_mod, "ThreadedGatewayServer", lambda *a, **k: server)
+    monkeypatch.setattr(rollout_mod, "resolve_backend", lambda path: None)
+    args = Namespace(
+        hf_checkpoint="ckpt",
+        sglang_router_ip="127.0.0.1",
+        sglang_router_port=1,
+        gateway_host="10.0.0.1",
+        rollout_session_backend={"backend": "x.Y"},
+        chat_template_kwargs={"enable_thinking": False},
+    )
+    rollout_mod.AgentCoreRLService(args)
+    assert seen["kwargs"] == {"enable_thinking": False}

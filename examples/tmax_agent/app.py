@@ -40,6 +40,7 @@ def log_rollout(record, span, started):
         "error": tail(record.get("error")),
         "steps": sum(message.get("role") == "assistant" for message in record.get("trajectory", [])),
         "duration_s": round(time.monotonic() - started, 1),
+        "sandbox_start_s": record.get("sandbox_start_s"),
         "verifier_exit_code": verifier.get("exit_code"),
         "verifier_timed_out": verifier.get("timed_out"),
         "verifier_stdout": tail(verifier.get("stdout")),
@@ -115,7 +116,9 @@ def rollout(task, payload, sandbox_client, sandbox, record):
     s3 = boto3.client("s3", region_name=os.environ["VERIFIER_REGION"])
     bucket = os.environ["VERIFIER_BUCKET"]
     try:
+        start_began = time.monotonic()
         sandbox_client.start(session_id)
+        record["sandbox_start_s"] = round(time.monotonic() - start_began, 3)
         try:
             run(
                 task["instruction"],

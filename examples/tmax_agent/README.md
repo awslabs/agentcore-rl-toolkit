@@ -81,6 +81,7 @@ Each rollout ends with one JSON line in the harness runtime log:
 | `event` | `tmax_rollout` |
 | `task_id`, `session_id`, `source` | Task and sandbox session |
 | `reward`, `stop_reason`, `error`, `steps`, `duration_s` | Outcome |
+| `sandbox_start_s` | Time `SandboxClient.start()` took; `null` if the start failed |
 | `verifier_exit_code`, `verifier_timed_out`, `verifier_stdout`, `verifier_stderr` | Verifier result |
 | `trace_id` | Trace of this rollout in `aws/spans` |
 
@@ -170,6 +171,15 @@ uv run --project examples/tmax_agent python examples/tmax_agent/evaluate.py \
 Pass one or more downloaded task directories to `prepare.py`.
 Evaluation saves rewards, trajectories, and verifier output to `--output`.
 
+### Terminal-Bench 2.0 subsets
+
+[`subsets/`](subsets) pins the 61 Terminal-Bench 2.0 tasks whose reference
+solutions have passed on an AgentCore microVM, split by difficulty into
+`terminal-bench-2-microvm-train.json` (45 tasks) and
+`terminal-bench-2-microvm-test.json` (16 tasks). Pass either file to
+`download.py --subset`. The other 28 tasks and the evidence for each are in
+[LIMITATIONS.md](LIMITATIONS.md#terminal-bench-20).
+
 Deployment uses `uv run --script` to install a boto3 version with custom-port
 support independently of the evaluation environment's aiobotocore constraints.
 
@@ -206,3 +216,9 @@ bash examples/tmax_agent/train/verl/megatron_lora_sync_grpo.sh
 
 Training parameters are in [`megatron_lora_sync_grpo.sh`](train/verl/megatron_lora_sync_grpo.sh);
 rollout settings are in [`agentcore_agent.yaml`](train/verl/agentcore_agent.yaml).
+
+## Training with slime
+
+[`train/slime/`](train/slime/README.md) has one script per step: download, build, deploy,
+dataset, GRPO training with or without look-ahead pre-open, summary, and cleanup. Its
+README lists the IAM policies and network rules each step needs.

@@ -31,6 +31,7 @@ changes.
 | [AgentCoreRuntimeApp](./agentcore_runtime_app.md) | Accepted | In progress |
 | [Sandbox SDK](./sandbox_sdk.md) | Accepted | In progress |
 | [Dynamic Sandbox Environments on AgentCore](./sandbox_dynamic_environments.md) | Proposed | Not started |
+| [Look-ahead pre-open for sandbox sessions](./sandbox_lookahead_preopen.md) | Proposed | Not started |
 
 ## Lifecycle
 

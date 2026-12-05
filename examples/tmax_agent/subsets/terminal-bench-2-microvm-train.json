@@ -1,0 +1,457 @@
+{
+  "dataset": "terminal-bench/terminal-bench-2",
+  "dataset_content_hash": "c6fc2e2382c1dbae99b2d5ecd2f4f4a60c3c01e0d84642d69b4afd92e99d078b",
+  "split": "train",
+  "tasks": [
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "adaptive-rejection-sampler"
+      },
+      "content_hash": "a3cc947ba81ea6be1e7255c7b398a30f8017e280d586c2e09eccfaf67a18d35d",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "bn-fit-modify"
+      },
+      "content_hash": "48b71fbf20c4dfb661fe49d8fb6cfb91417be422c87889dd30110626a1d1f7eb",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "break-filter-js-from-html"
+      },
+      "content_hash": "59a2641df9bca789642ad4ab3f5790de5ffed6eb4a594ca7846d26422a55c4a8",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "chess-best-move"
+      },
+      "content_hash": "b1956d533c003b523a81fabe43de6f7c80b97fddb2c037e65b0cfc94dd1ba22a",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "circuit-fibsqrt"
+      },
+      "content_hash": "fe25ab474ba626c4f45f57e757e86f2ad292de80b505e5b7ba0ba76c30d7fcc8",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "cobol-modernization"
+      },
+      "content_hash": "0200cda78ffff33320d78d3cdc871e33d5b88f017c8956f4b6e1b6ad21cf9b0d",
+      "difficulty": "easy"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "constraints-scheduling"
+      },
+      "content_hash": "757c2b9672df2db1ca879878e6c13dcad20222381694a29920eb452276a69d90",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "count-dataset-tokens"
+      },
+      "content_hash": "c9b237360affc7d6aabb1b910f41b291e578d8952d325641cd53f73e3483c979",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "crack-7z-hash"
+      },
+      "content_hash": "c5b858a93a842b32c06ce0713d82af10102b7c1a3f3b8d6351c1d0ecb4d47dc9",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "distribution-search"
+      },
+      "content_hash": "0212a95c28e26008f035e4cf39fc45cc69a20b621ae4ef83c1a27c4a0f20ecff",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "dna-assembly"
+      },
+      "content_hash": "c197faf58db01c8cc55f372463c6d65e243b4bda563173d4b9ca7e4c3a5b4c48",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "dna-insert"
+      },
+      "content_hash": "6e134a226ff852d8bf20f15480c7c1d74e3911d5b458f5cca07aabd23e380f0d",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "extract-elf"
+      },
+      "content_hash": "fe7aa4e037884f0b5d1dd9ea81df2b96b6c31d7d5f9184f1ef2de273614b5ecf",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "extract-moves-from-video"
+      },
+      "content_hash": "e15a249c82f4068634a136c0641a09feed2c12947e051e6b3c48f21699ed27c5",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "feal-differential-cryptanalysis"
+      },
+      "content_hash": "1950b3d2d670a51d83c45394b25450450293b4d15baa133a1490af14b984f149",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "feal-linear-cryptanalysis"
+      },
+      "content_hash": "37b3af0f80e6ac42aba08d46dc4600cbd9a1ff0136c10710e6e6269e726fdfc7",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "financial-document-processor"
+      },
+      "content_hash": "415ba44ca6ce86c68ffd3933735282e4e3d1523543a706352f68a22716e6da4f",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "fix-code-vulnerability"
+      },
+      "content_hash": "e73a9bc59e041584ecaf1884f01e2b055d824c2f30ada540917e1ce5c4493408",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "git-leak-recovery"
+      },
+      "content_hash": "7b3743dde329a33de3e684b3490b09077d403f6a9795684e3e8828471e2abf49",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "gpt2-codegolf"
+      },
+      "content_hash": "44f8158b34fd53f27e4eca45a93d466224c7b988f9bb735d2ae89be808249bb0",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "hf-model-inference"
+      },
+      "content_hash": "649831c4d9cef15fcbccbdd5639c7d4357b3061a32d9bd449d954d23370880b4",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "large-scale-text-editing"
+      },
+      "content_hash": "f1196bcc75f57494f04617c635c7d23a8f231d25e68136dae02615eaa846ad90",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "largest-eigenval"
+      },
+      "content_hash": "89ed1e066ddb3e9fb78eae0c7d9b2fcf263af0962bd93b0ee07833248ecd0450",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "llm-inference-batching-scheduler"
+      },
+      "content_hash": "432477001faea62e41069e161634f54b35f0bda5077a50470bd89447a342e231",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "merge-diff-arc-agi-task"
+      },
+      "content_hash": "da91e751106b20ec871117222f6ade094dc4c23e554f01534c7b205982b133f8",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "model-extraction-relu-logits"
+      },
+      "content_hash": "01c5070dce68bb815b30cf71357050d26d695a79a2292953cc59d03e2795c12b",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "modernize-scientific-stack"
+      },
+      "content_hash": "6437119fd47b3d5394594115d3b0bb457bf99f1cce00c17077a47be81e2f8c5b",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "openssl-selfsigned-cert"
+      },
+      "content_hash": "43b288549abe880ce4a3c735f30e746c4440c0159c5411e9ae5aafb547ba2d8c",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "path-tracing"
+      },
+      "content_hash": "6cce7549c4c77218bd118924c0c1db3b0bcc0311bd8124baa6f34c69212376ef",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "polyglot-rust-c"
+      },
+      "content_hash": "03ff14a88776f5920f5a3c4b1a0ba6d67c391a84b3d88949d0d621a692bd1daa",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "prove-plus-comm"
+      },
+      "content_hash": "2c5295786c38135ca86b4b09cab3a82408e25129841f5fc533d31b885f6d737a",
+      "difficulty": "easy"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "pytorch-model-cli"
+      },
+      "content_hash": "6b7d27e17bb243d9497f4655ba9db14d9e92bfe94a8fc2ddbc034ed0547f205e",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "pytorch-model-recovery"
+      },
+      "content_hash": "3164b409d3d9706c2b9a78966f6a16775229f289f076559c1a60102db820ed95",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "query-optimize"
+      },
+      "content_hash": "a4802d5a0182e4a648bdab02c37f611dd100aeae6772cffa05b5d9e7072250b3",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "raman-fitting"
+      },
+      "content_hash": "6b2c34e3c5016c763bf1f2f2a7210ee711565f90b18c09b68f95c0daa9220229",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "sanitize-git-repo"
+      },
+      "content_hash": "3cc99805fb56bae9db14851e0e61b75108e851cb6b8bb0a817defd39336f6b4b",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "schemelike-metacircular-eval"
+      },
+      "content_hash": "3c76b3e2e072f47e2657a8471232bb003657e6ceacedf4b72650ec45daafa072",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "sqlite-db-truncate"
+      },
+      "content_hash": "35f3ced08035d07527d186bdcfd668bb36fbd8996acf02457e08bfa2e0ce40b6",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "sqlite-with-gcov"
+      },
+      "content_hash": "b5d64900c45ffba80c48fcfaac97485662de684392f6e1b730f1cc934c28ff2b",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "torch-pipeline-parallelism"
+      },
+      "content_hash": "a01896bd8d1572bc93d061a43cc45d45d63c51c2ad6541b606a8e3452f77963a",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "train-fasttext"
+      },
+      "content_hash": "19f1d7f8d317edb518d376f8b99a804847a65c6bb07ba126a6a5d8f0c1063639",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "tune-mjcf"
+      },
+      "content_hash": "bcf3607c1d4532081055e811b66e5a466a1893ec8bd8f66d5127c8924cfcda24",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "video-processing"
+      },
+      "content_hash": "59730f0ccdc323eb45aa433d094cd7c2f29a0084d3670ce7cc93acee9b516ade",
+      "difficulty": "hard"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "vulnerable-secret"
+      },
+      "content_hash": "2a8a7b743f4f42fe70c6aadfde5621fceaf8ceb343331586f4479485bc1f8da0",
+      "difficulty": "medium"
+    },
+    {
+      "package": {
+        "org": {
+          "name": "terminal-bench"
+        },
+        "name": "write-compressor"
+      },
+      "content_hash": "102167adfe1e831e220cf1e045b4b70fb01a816351fa5cc629b61e2f745fbedc",
+      "difficulty": "hard"
+    }
+  ]
+}
