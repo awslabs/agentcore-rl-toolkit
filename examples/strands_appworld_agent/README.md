@@ -70,21 +70,26 @@ The request returns `{"reward": ...}`.
 
 ## Deploy
 
-Run from `examples/strands_appworld_agent`. Set the subnet and security group IDs for the
-host running your inference server:
+Run from `examples/strands_appworld_agent` with the [AgentCore CLI](../../docs/site/src/content/docs/guides/installation.md#install-the-deployment-cli).
+Set the VPC, subnet, and security group IDs for the host running your inference server:
 
 ```bash
-uv tool install bedrock-agentcore-starter-toolkit
+npm install -g @aws/agentcore
 
-agentcore configure --entrypoint rl_app.py --name strands_appworld_agent \
-  --requirements-file pyproject.toml --deployment-type container --protocol HTTP \
-  --vpc --subnets subnet-xxxxxxxxxxxxxxxxx --security-groups sg-xxxxxxxxxxxxxxxxx \
-  --disable-memory --non-interactive
-agentcore deploy --agent strands_appworld_agent
+agentcore create --name appworld --skip-git
+cd appworld
+agentcore add runtime --name strands_appworld_agent --language python \
+  --network-mode VPC \
+  --network-config '{"vpcId":"vpc-xxxxxxxxxxxxxxxxx","subnets":["subnet-xxxxxxxxxxxxxxxxx"],"securityGroups":["sg-xxxxxxxxxxxxxxxxx"]}' \
+  --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'
+agentcore deploy
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "strands_appworld_agent") | .arn'
+cd ..   # back to the example directory
 ```
 
-For a publicly reachable inference server, omit the VPC flags.
-To redeploy after editing the agent, run `agentcore deploy --agent strands_appworld_agent`.
+For a publicly reachable inference server, use `--network-mode PUBLIC` without
+`--network-config`. The project directory `appworld/` is excluded from the image by the example's `.dockerignore`. In VPC mode the image also builds in those subnets, so they need outbound access for dependencies. See [Deploy an example](../../docs/site/src/content/docs/guides/installation.md#deploy-an-example) for what these commands create and [Remove a deployment](../../docs/site/src/content/docs/guides/installation.md#remove-a-deployment) for teardown.
+To redeploy after editing the agent, run `agentcore deploy` again from `appworld/`.
 
 ## Evaluate
 

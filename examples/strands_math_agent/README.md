@@ -13,11 +13,11 @@ source .venv/bin/activate
 uv pip install -e .
 ```
 
-Install the Python [AgentCore CLI](https://github.com/aws/bedrock-agentcore-starter-toolkit)
+Install the [AgentCore CLI](https://github.com/aws/agentcore-cli) (1.3 or later)
 separately on the deployment machine:
 
 ```bash
-uv tool install bedrock-agentcore-starter-toolkit
+npm install -g @aws/agentcore
 ```
 
 ## Setup AWS Credentials
@@ -52,24 +52,31 @@ curl -X POST http://localhost:8080/invocations \
 
 ### Deploy
 
-Run from `examples/strands_math_agent`:
+Run from `examples/strands_math_agent`. This creates the CLI project
+`strandsmath/` for the example; its [`.dockerignore`](.dockerignore) keeps the
+project out of the image:
 
 ```bash
-agentcore configure --entrypoint basic_app.py --name strands_math_agent_basic \
-  --requirements-file pyproject.toml --deployment-type container --protocol HTTP \
-  --disable-memory --non-interactive
-agentcore deploy --agent strands_math_agent_basic
+agentcore create --name strandsmath --skip-git
+cd strandsmath
+agentcore add runtime --name strands_math_agent_basic --language python \
+  --network-mode PUBLIC \
+  --build-config '{"build":"Container","buildContextPath":"..","dockerfile":".bedrock_agentcore/strands_math_agent_basic/Dockerfile"}'
+agentcore deploy
 ```
 
-The CLI uses the [basic Dockerfile](.bedrock_agentcore/strands_math_agent_basic/Dockerfile).
+The Runtime builds the example directory with the
+[basic Dockerfile](.bedrock_agentcore/strands_math_agent_basic/Dockerfile).
+See [Deploy an example](../../docs/site/src/content/docs/guides/installation.md#deploy-an-example) for what these commands create.
 
 ### Invoke
 
-Invoke the deployed endpoint with a prompt:
+Invoke the deployed endpoint with a prompt, from `strandsmath/`:
 
 ```bash
-agentcore invoke --agent strands_math_agent_basic \
+agentcore invoke --runtime strands_math_agent_basic --payload \
   '{"prompt": "Toula went to the bakery and bought various types of pastries. She bought 3 dozen donuts which cost $68 per dozen, 2 dozen mini cupcakes which cost $80 per dozen, and 6 dozen mini cheesecakes for $55 per dozen. How much was the total cost?"}'
+cd ..   # back to the example directory
 ```
 
 ## Run RL App Locally with a vLLM Server
@@ -112,25 +119,30 @@ curl -X POST http://localhost:8080/invocations -H "Content-Type: application/jso
 
 ### Deploy with the AgentCore CLI
 
-Run from `examples/strands_math_agent`. Set the subnet and security group IDs for the host
-running your inference server or rollout gateway:
+Run from `examples/strands_math_agent/strandsmath`; create the project first as in
+[Deploy](#deploy) if you have not. Set the VPC, subnet, and security group IDs for the
+host running your inference server or rollout gateway:
 
 ```bash
-agentcore configure --entrypoint rl_app.py --name strands_math_agent_rl \
-  --requirements-file pyproject.toml --deployment-type container --protocol HTTP \
-  --vpc --subnets subnet-xxxxxxxxxxxxxxxxx --security-groups sg-xxxxxxxxxxxxxxxxx \
-  --disable-memory --non-interactive
-agentcore deploy --agent strands_math_agent_rl
+agentcore add runtime --name strands_math_agent_rl --language python \
+  --network-mode VPC \
+  --network-config '{"vpcId":"vpc-xxxxxxxxxxxxxxxxx","subnets":["subnet-xxxxxxxxxxxxxxxxx"],"securityGroups":["sg-xxxxxxxxxxxxxxxxx"]}' \
+  --build-config '{"build":"Container","buildContextPath":"..","dockerfile":".bedrock_agentcore/strands_math_agent_rl/Dockerfile"}'
+agentcore deploy
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "strands_math_agent_rl") | .arn'
+cd ..   # back to the example directory
 ```
 
-The CLI uses the [RL Dockerfile](.bedrock_agentcore/strands_math_agent_rl/Dockerfile).
-Set `AGENT_RUNTIME_ARN` to the ARN printed by the deployment. For a publicly
-reachable model endpoint, omit the VPC flags.
-Run `agentcore deploy --agent strands_math_agent_rl` for subsequent deployments.
+The Runtime builds with the [RL Dockerfile](.bedrock_agentcore/strands_math_agent_rl/Dockerfile).
+Set `AGENT_RUNTIME_ARN` to the Runtime ARN that the `agentcore status --json` command above prints. For a publicly
+reachable model endpoint, use `--network-mode PUBLIC` without `--network-config`.
+In VPC mode the image also builds in those subnets, so they need outbound access
+for dependencies. Run `agentcore deploy` again for subsequent deployments; it
+deploys every Runtime in the project.
 
 ### Evaluate
 
-Evaluate the deployed agent on GSM8K:
+Evaluate the deployed agent on GSM8K, from `examples/strands_math_agent`:
 
 ```bash
 uv pip install datasets
@@ -142,3 +154,14 @@ python evaluate.py --agent_arn "$AGENT_RUNTIME_ARN" \
 
 Results are appended to `<output_dir>/<exp_id>.jsonl`. Without `--output_dir`,
 they go under the operating system's temporary directory.
+
+## Remove the deployment
+
+From `strandsmath/`, remove each Runtime you added, then deploy the change.
+With no Runtimes left, `deploy --yes` deletes the project's stack:
+
+```bash
+agentcore remove runtime --name strands_math_agent_basic
+agentcore remove runtime --name strands_math_agent_rl
+agentcore deploy --yes
+```

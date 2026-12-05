@@ -116,7 +116,7 @@ The container must implement the Runtime's
 [HTTP contract](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-http-protocol-contract.html):
 serve `/invocations` and `/ping` on port 8080 by default. `AgentCoreRuntimeApp`
 provides these endpoints. The examples use ARM64 images built through the
-[Python AgentCore CLI](https://github.com/aws/bedrock-agentcore-starter-toolkit) and CodeBuild.
+[AgentCore CLI](https://github.com/aws/agentcore-cli) and CodeBuild.
 
 The Runtime must be able to reach the inference server or rollout gateway.
 For a private endpoint, deploy into a VPC that routes to it and allows traffic

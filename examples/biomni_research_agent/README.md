@@ -109,15 +109,23 @@ The response holds `reward`, the parsed `answer` and the final `response`. The a
 
 The Runtime must be in VPC mode, in a network that reaches the tool services and the training host:
 
+Run from `examples/biomni_research_agent` with the [AgentCore CLI](../../docs/site/src/content/docs/guides/installation.md#install-the-deployment-cli):
+
 ```bash
-agentcore configure --entrypoint rl_app.py --name biomni_research_agent \
-  --requirements-file pyproject.toml --deployment-type container --protocol HTTP \
-  --vpc --subnets subnet-xxxxxxxxxxxxxxxxx --security-groups sg-xxxxxxxxxxxxxxxxx \
-  --disable-memory --non-interactive
-agentcore deploy --agent biomni_research_agent \
-  --env TOOL_SERVICE_DBQA=http://TOOL_HOST:8101 --env TOOL_SERVICE_SEQQA=http://TOOL_HOST:8102 \
-  --env TOOL_SERVICE_SCREEN=http://TOOL_HOST:8103 --env TOOL_SERVICE_GWAS=http://TOOL_HOST:8104
+agentcore create --name biomni --skip-git
+cd biomni
+agentcore add runtime --name biomni_research_agent --language python \
+  --network-mode VPC \
+  --network-config '{"vpcId":"vpc-xxxxxxxxxxxxxxxxx","subnets":["subnet-xxxxxxxxxxxxxxxxx"],"securityGroups":["sg-xxxxxxxxxxxxxxxxx"]}' \
+  --environment-variables '{"TOOL_SERVICE_DBQA":"http://TOOL_HOST:8101","TOOL_SERVICE_SEQQA":"http://TOOL_HOST:8102","TOOL_SERVICE_SCREEN":"http://TOOL_HOST:8103","TOOL_SERVICE_GWAS":"http://TOOL_HOST:8104"}' \
+  --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'
+agentcore deploy
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "biomni_research_agent") | .arn'
+cd ..   # back to the example directory
 ```
+
+Use the Runtime ARN that the `agentcore status --json` command above prints as `agent_runtime_arn` in `config.yaml`.
+The project directory `biomni/` is excluded from the image by the example's `.dockerignore`. In VPC mode the image also builds in those subnets, so they need outbound access for dependencies. See [Deploy an example](../../docs/site/src/content/docs/guides/installation.md#deploy-an-example) for what these commands create and [Remove a deployment](../../docs/site/src/content/docs/guides/installation.md#remove-a-deployment) for teardown.
 
 ## Train
 

@@ -532,6 +532,5 @@ the LLM server client is the faked seam, so no inference engine is needed).
 - **ACR Documentation**: https://docs.aws.amazon.com/bedrock-agentcore/
 - **ACR Runtime Guide**: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agents-tools-runtime.html
 - **bedrock-agentcore-sdk-python** (provides `BedrockAgentCoreApp`): https://github.com/aws/bedrock-agentcore-sdk-python
-- **bedrock-agentcore-starter-toolkit** (Python CLI): https://github.com/aws/bedrock-agentcore-starter-toolkit
-- **Runtime SDK Overview**: https://aws.github.io/bedrock-agentcore-starter-toolkit/user-guide/runtime/overview.html
+- **AgentCore CLI** (`@aws/agentcore`, used by the example deployment recipes): https://github.com/aws/agentcore-cli
 - **HTTP Protocol Contract**: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-http-protocol-contract.html#container-requirements-http
