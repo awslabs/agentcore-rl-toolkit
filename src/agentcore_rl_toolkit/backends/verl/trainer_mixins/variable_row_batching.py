@@ -17,13 +17,28 @@ That reduces to ``train_batch_size / ppo_mini_batch_size`` for the synchronous a
 colocate-async trainers (which this mixin holds to ``parameter_sync_step == 1``) and to
 ``1`` for the separate-async trainer, which requires
 ``train_batch_size == parameter_sync_step * ppo_mini_batch_size``.
+
+Loss aggregation. Expanded rows stay additive only under ``seq-mean-token-sum``: it sums
+token losses and divides by the configured pre-expansion sequence count, so splitting a
+rollout into rows changes nothing. ``seq-mean-token-mean`` is also accepted, with its intended
+meaning -- every rollout one vote, the mean of the token losses across *all* its rows -- which
+verl's own ``agg_loss`` cannot give expanded rows: it averages each *row* and adds the row
+means, so a rollout split into ``k`` rows counts ``k`` times. For that mode the trainer runs
+verl with ``seq-mean-token-sum`` and divides each row's advantages by its rollout's total
+trainable tokens (the ``response_mask`` sum over the rollout's rows). verl's policy losses are
+linear in the advantage for a positive factor (both PPO clips, dual-clip and its ``A < 0``
+branch, the rollout IS weights), so each token's loss is scaled by ``1 / n_rollout`` and the
+sum-mode aggregate is ``sum over rollouts of mean token loss / N`` however the rows fall into
+micro- and mini-batches. The advantage metrics verl logs afterwards show the scaled values.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from omegaconf import DictConfig
+import torch
+import transfer_queue as tq
+from omegaconf import DictConfig, open_dict
 from tensordict import TensorDict
 from transfer_queue import KVBatchMeta
 from verl.trainer.distillation import is_distillation_enabled
@@ -33,6 +48,9 @@ from verl.utils.metric import reduce_metrics
 from verl.utils.py_functional import rename_dict
 
 from .base import TrainerMixinBase
+
+SUM_MODE = "seq-mean-token-sum"
+MEAN_MODE = "seq-mean-token-mean"
 
 
 def _validate_config(config: DictConfig, name: str) -> None:
@@ -45,9 +63,39 @@ def _validate_config(config: DictConfig, name: str) -> None:
         raise ValueError(f"{name} does not support distillation")
     # Keep expanded rows additive: sum their token losses, but normalize by the
     # configured pre-expansion mini-batch size rather than the expanded row or
-    # token count. See the variable-row batching contract in README.md.
-    if config.actor_rollout_ref.actor.loss_agg_mode != "seq-mean-token-sum":
-        raise ValueError(f"{name} requires loss_agg_mode=seq-mean-token-sum")
+    # token count. seq-mean-token-mean runs as sum mode with per-rollout advantage
+    # scaling (module docstring). See the variable-row batching contract in README.md.
+    if config.actor_rollout_ref.actor.loss_agg_mode not in (SUM_MODE, MEAN_MODE):
+        raise ValueError(f"{name} requires loss_agg_mode={SUM_MODE} or {MEAN_MODE}")
+    # The per-rollout scaling of seq-mean-token-mean rests on the policy loss being linear in the advantage,
+    # which holds for vanilla PPO (with dual-clip and rollout IS weights); other losses are not checked.
+    if config.actor_rollout_ref.actor.loss_agg_mode == MEAN_MODE:
+        loss_mode = config.actor_rollout_ref.actor.policy_loss.get("loss_mode", "vanilla")
+        if loss_mode != "vanilla":
+            raise ValueError(
+                f"{name}: loss_agg_mode={MEAN_MODE} requires policy_loss.loss_mode=vanilla, got {loss_mode}"
+            )
+
+
+def rollout_of(key: str) -> str:
+    """ReplayBuffer keys are ``{uid}_{session_id}_{trajectory_index}``; a rollout's rows differ in the index only."""
+    return key.rsplit("_", 1)[0]
+
+
+def per_rollout_scales(keys: list[str], tags: list[dict], response_masks: list[torch.Tensor]) -> list[float]:
+    """``1 / n`` for each row, ``n`` = the trainable tokens of its rollout summed over all its rows.
+
+    Padding rows (verl's divisibility fill) and rollouts without a trainable token keep ``1``.
+    """
+    totals: dict[str, float] = {}
+    for key, tag, mask in zip(keys, tags, response_masks, strict=True):
+        if not tag.get("is_padding", False):
+            totals[rollout_of(key)] = totals.get(rollout_of(key), 0.0) + float(mask.sum().item())
+    scales = []
+    for key, tag in zip(keys, tags, strict=True):
+        total = 0.0 if tag.get("is_padding", False) else totals[rollout_of(key)]
+        scales.append(1.0 / total if total > 0 else 1.0)
+    return scales
 
 
 def _num_mini_batches(config: DictConfig, parameter_sync_step: int, name: str) -> int:
@@ -74,6 +122,11 @@ class VariableRowBatchingMixin(TrainerMixinBase):
     def __init__(self, config: DictConfig):
         name = type(self).__name__
         _validate_config(config, name)
+        # seq-mean-token-mean: verl aggregates in sum mode, the advantages carry 1 / n_rollout
+        self._per_rollout_token_mean = config.actor_rollout_ref.actor.loss_agg_mode == MEAN_MODE
+        if self._per_rollout_token_mean:
+            with open_dict(config):
+                config.actor_rollout_ref.actor.loss_agg_mode = SUM_MODE
         super().__init__(config)
         # Every trainer but separate-async sleeps its rollout engines in ``on_sample_end``
         # for the whole training pass, so a second sample->update trigger would wait
@@ -86,6 +139,26 @@ class VariableRowBatchingMixin(TrainerMixinBase):
         # Pad only for the DP ranks and the configured optimizer partitions, not for a
         # fixed row count per partition.
         return dp_size * self._num_actor_mini_batches
+
+    def _compute_advantage(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+        """verl's advantages; for seq-mean-token-mean, each row's divided by its rollout's trainable tokens."""
+        batch = super()._compute_advantage(batch, metrics)
+        if not self._per_rollout_token_mean:
+            return batch
+        # Read after verl's write-back: rollout correction may have masked tokens out of response_mask.
+        data = tq.kv_batch_get(
+            keys=batch.keys, partition_id=batch.partition_id, select_fields=["advantages", "response_mask"]
+        )
+        advantages = list(data["advantages"].unbind())
+        scales = per_rollout_scales(list(batch.keys), list(batch.tags), list(data["response_mask"].unbind()))
+        scaled = torch.nested.as_nested_tensor(
+            [row * scale for row, scale in zip(advantages, scales, strict=True)], layout=torch.jagged
+        )
+        return tq.kv_batch_put(
+            keys=batch.keys,
+            partition_id=batch.partition_id,
+            fields=TensorDict({"advantages": scaled}, batch_size=len(batch)),
+        )
 
     def _update_actor(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
         """Mirror verl's actor-update path, using a fixed mini-batch count."""
