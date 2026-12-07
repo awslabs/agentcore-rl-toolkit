@@ -53,9 +53,16 @@ class _FakeRolloutDataSourceWithBuffer:
     def get_buffer_length(self):
         return len(self.buffer)
 
+    buffer_filter = None  # like --buffer-filter-path: (buffer, n) -> groups it takes out of the buffer
+
     def get_samples(self, num_samples):
-        out = self.buffer[:num_samples]
-        self.buffer = self.buffer[num_samples:]
+        if self.buffer_filter is None:
+            out = self.buffer[:num_samples]
+            self.buffer = self.buffer[num_samples:]
+        else:
+            out = self.buffer_filter(self.buffer, num_samples)
+            for group in out:
+                self.buffer.remove(group)
         num_samples -= len(out)
         if num_samples == 0:
             return out
@@ -354,3 +361,44 @@ def test_rejects_over_sampling(make_sample, monkeypatch):
     args.over_sampling_batch_size = 4
     with pytest.raises(ValueError):
         lookahead.LookaheadDataSource(args)
+
+
+def test_rejects_dynamic_sampling_filter(make_sample):
+    args = _args(make_sample, 4)
+    args.dynamic_sampling_filter_path = "my.filter"
+    with pytest.raises(ValueError, match="dynamic-sampling-filter"):
+        lookahead.LookaheadDataSource(args)
+
+
+def test_budgets_of_the_whole_dataset_are_read_before_the_first_reserve(monkeypatch, make_sample):
+    args = _args(make_sample, 4, shuffle=False)  # the first window covers prompts 0 to 2 only
+    for i, prompt in enumerate(args.prompts):
+        # Prompts 0 and 3 share a Runtime; the later one has the longer verifier.
+        prompt.metadata["payload"]["task"]["runtime_arn"] = "arn:shared" if i in (0, 3) else f"arn:{i}"
+        prompt.metadata["payload"]["task"]["verifier_timeout"] = 600 if i == 0 else 3600
+    settings = PreopenSettings.from_config(
+        {"runtime_arn_path": "task.runtime_arn", "rollout_budget_paths": ["task.verifier_timeout"]}
+    )
+    seen = []
+
+    class Pre(_RecordingPreopener):
+        def reserve(self, drawn, upcoming):
+            seen.append(dict(settings._budgets))
+            super().reserve(drawn, upcoming)
+
+    service = SimpleNamespace(preopener=Pre(), preopen=settings)
+    monkeypatch.setattr(lookahead, "AgentCoreRLService", lambda args: service)
+    ds = lookahead.LookaheadDataSource(args)
+    ds.get_samples(1)  # the window holds only part of the dataset
+    assert seen[0]["arn:shared"] == 3600
+
+
+def test_dataset_draws_are_counted_when_a_buffer_filter_returns_fewer_groups(source):
+    ds, pre = source(n_prompts=10, num_rollout=3)
+    first = ds.get_samples(2)
+    ds.add_samples(first)
+    ds.buffer_filter = lambda buffer, n: buffer[:1]  # hands back one of the two buffered groups
+    ds.get_samples(2)  # one from the buffer, one new from the dataset
+    ds.buffer_filter = None
+    ds.get_samples(2)  # the rest of the buffer and one new prompt
+    assert ds._groups_drawn == 4  # dataset prompts drawn, whatever the filter returned

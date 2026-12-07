@@ -191,9 +191,11 @@ offset without advancing its state. It counts the run's remaining draws from the
 start rollout, which slime reports through `load(start_rollout_id - 1)`: a run
 resumed from a checkpoint, including a base checkpoint loaded as iteration 0,
 starts after rollout 0. Groups slime returns to its buffer are
-reported again when they are drawn again. The data source rejects over-sampling and
-partial rollouts: a drawn group whose rollouts slime aborts before they start would
-keep its reservation until the window moves past it.
+reported again when they are drawn again. A drawn rollout stays in the demand until
+it claims a session, so a group slime aborts before its rollouts start would hold
+sessions for the rest of the run. The data source therefore rejects the options
+under which slime aborts drawn groups: over-sampling, partial rollouts, and a
+dynamic sampling filter.
 
 Without hints, the pre-opener does nothing and rollouts start sessions on demand.
 
@@ -263,10 +265,13 @@ sum of the payload fields named in `rollout_budget_paths` when that is set, so t
 with different timeouts get different budgets. On the Terminal-Bench 2.0 training
 subset, verifier timeouts range from 600 s to 3600 s. One fixed budget large enough
 for the longest verifier leaves 38 of 44 task Runtimes no idle time at all. Without
-`rollout_budget_paths`, the budget defaults to `max_rollout_time`. The pre-opener
-reads `maxLifetime` once per Runtime. A Runtime whose lifetime cannot be
-read, or whose limit is zero or less, is not pre-opened, and its rollouts start
-sessions on demand.
+`rollout_budget_paths`, the budget defaults to `max_rollout_time`. A Runtime's
+limit is resolved once, at its first start, so `LookaheadDataSource` reads the
+budgets of the whole dataset before that: tasks that share a Runtime get the
+longest budget among them. The pre-opener reads `maxLifetime` once per Runtime,
+through one control-plane client per region that retries throttled lookups. A
+Runtime whose lifetime cannot be read, or whose limit is zero or less, is not
+pre-opened, and its rollouts start sessions on demand.
 
 Ownership:
 

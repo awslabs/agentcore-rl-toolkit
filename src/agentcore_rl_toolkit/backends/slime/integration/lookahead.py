@@ -9,9 +9,13 @@ prediction replays slime's own order (a sequential offset through the dataset, r
 ``seed + epoch`` each epoch) without advancing the data source, and stops at the run's last draw.
 
 Groups slime returns to the buffer (``add_samples``) are drawn again later and reported again
-then. A drawn group that slime aborts before its rollouts start keeps its reservation until the
-pre-opener's window moves past it, so use this data source without over-sampling or partial
-rollouts.
+then. A drawn rollout stays in the pre-opener's demand until it claims a session, so a group slime
+aborts before its rollouts start would hold sessions for the rest of the run. The data source
+therefore rejects the options under which slime aborts drawn groups: over-sampling, partial
+rollouts, and a dynamic sampling filter.
+
+With ``rollout_budget_paths``, the per-task rollout budgets of the whole dataset are read before
+the first session starts, so each task Runtime's idle limit covers the longest task that uses it.
 """
 
 from __future__ import annotations
@@ -35,10 +39,13 @@ class LookaheadDataSource(RolloutDataSourceWithBuffer):
             raise ValueError("LookaheadDataSource requires --over-sampling-batch-size equal to --rollout-batch-size")
         if getattr(args, "partial_rollout", False):
             raise ValueError("LookaheadDataSource does not support --partial-rollout")
+        if getattr(args, "dynamic_sampling_filter_path", None) is not None:
+            raise ValueError("LookaheadDataSource does not support --dynamic-sampling-filter-path")
         self._groups_drawn = 0  # prompts drawn from the dataset (not the buffer) by this process
         # The rollout manager is created before the start rollout is known, so its args do not
         # carry it; the trainer reports it through load(start_rollout_id - 1).
         self._start_rollout_id = 0
+        self._budgets_read = False
 
     def load(self, rollout_id=None):
         super().load(rollout_id)
@@ -46,12 +53,18 @@ class LookaheadDataSource(RolloutDataSourceWithBuffer):
             self._start_rollout_id = rollout_id + 1
 
     def get_samples(self, num_samples: int) -> list[list[Sample]]:
-        from_buffer = min(num_samples, self.get_buffer_length())
+        buffered = self.get_buffer_length()
         samples = super().get_samples(num_samples)
-        self._groups_drawn += len(samples) - from_buffer
+        # A buffer filter may return fewer groups than it was asked for; count what left the buffer.
+        self._groups_drawn += len(samples) - (buffered - self.get_buffer_length())
         service = AgentCoreRLService(self.args)
         if service.preopener is not None and self.dataset is not None:
             settings = service.preopen
+            if not self._budgets_read:
+                # Record every task's budget before any idle limit is resolved from it.
+                for prompt in self.dataset.origin_samples:
+                    settings.key((prompt.metadata or {}).get("payload"))
+                self._budgets_read = True
             drawn = [k for group in samples for k in self._keys(settings, group[0])]
             ahead = settings.lookahead_batches * self.args.rollout_batch_size
             upcoming = [k for prompt in self._peek(ahead) for k in self._keys(settings, prompt)]
