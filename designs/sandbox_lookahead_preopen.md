@@ -211,8 +211,12 @@ while a ready session of the same key sits unclaimed can deadlock: in a measured
 run, every slot under the cap held an unclaimed pre-open while every worker waited
 on a pending start that needed one more slot.
 
-A session whose start failed is skipped. If the claiming rollout is cancelled while
-it waits for a start, the pre-opener stops that session once its start completes.
+A session whose start failed is skipped. After a failed start, the key is not
+started again for 1 s, doubling with each consecutive failure up to 60 s, so a
+throttled or misconfigured Runtime does not spend the shared limiter's slots on
+retries; its rollouts start on demand meanwhile. If the claiming rollout is
+cancelled while it waits for a start, the pre-opener stops that session once its
+start completes.
 
 ### Rate limits and quotas
 
@@ -286,7 +290,11 @@ that would have claimed it starts a session on demand.
 ### Concurrency model
 
 The pre-opener is asyncio-based and bound to one event loop. `SandboxClient` is a
-synchronous boto3 client, so starts and stops run through `asyncio.to_thread`.
+synchronous boto3 client, so starts, stops, and lifetime lookups run on the
+pre-opener's own thread pool, one thread per pre-opened session plus spare threads
+for stops. On the event loop's default executor, a window of slow starts would
+hold every thread and delay the trainer's other blocking calls, including the
+stops of finished rollouts.
 One pre-opener serves one trainer process; backends that roll out from several
 processes create one per process and split the look-ahead window between them.
 

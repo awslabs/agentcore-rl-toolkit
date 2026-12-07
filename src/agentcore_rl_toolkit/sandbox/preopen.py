@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import collections
+import concurrent.futures
 import dataclasses
 import logging
 import threading
@@ -27,6 +28,10 @@ from .client import SandboxClient
 
 # AgentCore Runtime's maxLifetime when a Runtime's lifecycle configuration omits it.
 DEFAULT_MAX_LIFETIME_S = 28800
+# Threads for control-plane calls beyond one per pre-opened start, so stops never queue behind starts.
+_SPARE_THREADS = 32
+# Backoff after consecutive failed starts of a key: 1 s, doubling, capped.
+_MAX_RETRY_DELAY_S = 60.0
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +92,10 @@ class SandboxPreopener:
             ``max_idle_from_lifetime``). A session that reaches the limit unclaimed is stopped
             and replaced; ``claim()`` never returns one. A key whose limit is zero or less is
             not pre-opened. ``None`` sets no limit.
+
+    Starts and stops run on the pre-opener's own threads, not the event loop's default executor,
+    so pre-opening does not delay other blocking calls of the trainer. After a key's start fails,
+    the key is not started again for 1 s, doubling with each further failure up to 60 s.
     """
 
     def __init__(
@@ -114,6 +123,13 @@ class SandboxPreopener:
         self._dispatcher: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
+        self._executor = concurrent.futures.ThreadPoolExecutor(
+            max_workers=max_preopened + _SPARE_THREADS, thread_name_prefix="sandbox-preopen"
+        )
+        self._failures: collections.Counter[str] = collections.Counter()  # consecutive failed starts
+        self._retry_at: dict[str, float] = {}  # key -> monotonic time its starts may resume
+        self._retry_timer: asyncio.TimerHandle | None = None
+        self._retry_when = 0.0
         self.stats = collections.Counter()
         _LIVE.add(self)
 
@@ -187,7 +203,7 @@ class SandboxPreopener:
 
         Calls ``StopRuntimeSession`` only: invoking a stopped session would start a new one.
         """
-        await asyncio.to_thread(self._stop_sync, key, session_id)
+        await self._run(self._stop_sync, key, session_id)
 
     async def aclose(self) -> None:
         """Stop every unclaimed session and cancel pending starts."""
@@ -202,6 +218,9 @@ class SandboxPreopener:
             self._dispatcher.cancel()
         if self._background:
             await asyncio.gather(*list(self._background), return_exceptions=True)
+        if self._retry_timer is not None:
+            self._retry_timer.cancel()
+        self._executor.shutdown(wait=False)
         _LIVE.discard(self)
 
     def preopened_count(self) -> int:
@@ -273,6 +292,7 @@ class SandboxPreopener:
         # Walk the window in order, so the i-th session of a key takes the rank of that key's
         # i-th window position, and missing starts are created in window order.
         seen: collections.Counter[str] = collections.Counter()
+        now = time.monotonic()
         for rank, key in enumerate(window):
             index = seen[key]
             seen[key] += 1
@@ -280,10 +300,48 @@ class SandboxPreopener:
             if index < len(queue):
                 queue[index].rank = rank
                 continue
+            retry_at = self._retry_at.get(key)
+            if retry_at is not None and now < retry_at:
+                self._schedule_retry(retry_at)
+                if not queue:
+                    del self._ready[key]
+                continue
             entry = _Entry(key, str(uuid.uuid4()), task=None, rank=rank)  # type: ignore[arg-type]
             entry.task = self._loop.create_task(self._start(entry))
             queue.append(entry)
             self.stats["started"] += 1
+
+    def _schedule_retry(self, when: float) -> None:
+        if self._retry_timer is not None and self._retry_when <= when:
+            return
+        if self._retry_timer is not None:
+            self._retry_timer.cancel()
+        self._retry_when = when
+        self._retry_timer = self._loop.call_later(max(0.0, when - time.monotonic()), self._retry_due)
+
+    def _retry_due(self) -> None:
+        self._retry_timer = None
+        self._refill()
+
+    def _record_start(self, key: str, ok: bool) -> None:
+        if ok:
+            self._failures.pop(key, None)
+            self._retry_at.pop(key, None)
+            return
+        self._failures[key] += 1
+        delay = min(_MAX_RETRY_DELAY_S, 2.0 ** (self._failures[key] - 1))
+        self._retry_at[key] = time.monotonic() + delay
+
+    async def _run(self, fn, *args):
+        try:
+            return await asyncio.get_running_loop().run_in_executor(self._executor, fn, *args)
+        except RuntimeError:
+            if not self._executor._shutdown:
+                raise
+            return await asyncio.to_thread(fn, *args)  # after aclose(): release() must still stop
+
+    def _start_sync(self, key: str, session_id: str) -> None:
+        self._client(key).start(session_id)
 
     async def _pass_limiter(self, entry: _Entry) -> None:
         if self._start_limiter is None:
@@ -317,16 +375,17 @@ class SandboxPreopener:
         if limit is not None and limit <= 0:
             raise _PreopenDisabled(entry.key)
         await self._pass_limiter(entry)
-        client = self._client(entry.key)
         entry.in_flight = True
         entry.issued_at = time.monotonic()
         try:
-            await asyncio.to_thread(client.start, entry.session_id)
+            await self._run(self._start_sync, entry.key, entry.session_id)
         except Exception:
             logger.warning("Pre-open of %s failed", _short(entry.key), exc_info=True)
+            self._record_start(entry.key, ok=False)
             # A failed start may still have created the session.
-            await asyncio.to_thread(self._stop_sync, entry.key, entry.session_id)
+            await self._run(self._stop_sync, entry.key, entry.session_id)
             raise
+        self._record_start(entry.key, ok=True)
         entry.started_at = time.monotonic()
         if limit is not None:
             entry.deadline = entry.issued_at + limit
@@ -342,7 +401,7 @@ class SandboxPreopener:
     async def _resolve_idle_limit(self, key: str) -> float | None:
         limit = self._max_idle_s
         if callable(limit):
-            limit = await asyncio.to_thread(limit, key)
+            limit = await self._run(limit, key)
         if limit is not None and limit <= 0:
             logger.warning("Not pre-opening %s: its idle limit is %.0f s", _short(key), limit)
             self._disabled.add(key)
@@ -379,7 +438,7 @@ class SandboxPreopener:
         except BaseException:  # noqa: BLE001 - cancelled or failed starts are stopped below anyway
             pass
         if entry.in_flight:
-            await asyncio.to_thread(self._stop_sync, entry.key, entry.session_id)
+            await self._run(self._stop_sync, entry.key, entry.session_id)
 
     def _stop_sync(self, key: str, session_id: str) -> None:
         client = self._client(key)
@@ -409,10 +468,20 @@ class SandboxPreopener:
         task.add_done_callback(self._background.discard)
 
     def _stop_all_sync(self) -> None:
-        for queue in list(self._ready.values()):
-            for entry in list(queue):
+        # Runs at interpreter exit, possibly while the loop's thread still changes the queues.
+        for _ in range(3):
+            try:
+                entries = [e for q in list(self._ready.values()) for e in list(q)]
+                break
+            except RuntimeError:  # a queue changed while it was copied
+                continue
+        else:
+            return
+        for entry in entries:
+            try:
                 self._stop_sync(entry.key, entry.session_id)
-        self._ready.clear()
+            except Exception:  # noqa: BLE001 - keep stopping the others
+                logger.warning("Could not stop pre-opened session %s... at exit", entry.session_id[:8])
 
 
 class _PreopenDisabled(Exception):
@@ -434,19 +503,33 @@ def max_idle_from_lifetime(
     Args:
         rollout_budget_s: Longest time a rollout holds its sandbox session after claiming it, or
             a callable returning it for a key.
-        control_client_factory: Builds a ``bedrock-agentcore-control`` client for a region.
+        control_client_factory: Builds a ``bedrock-agentcore-control`` client for a region. Called
+            once per region; the default retries throttled lookups with adaptive backoff.
     """
     if control_client_factory is None:
         import boto3
+        from botocore.config import Config
+
+        session = boto3.session.Session()
+        config = Config(retries={"mode": "adaptive", "max_attempts": 10})
 
         def control_client_factory(region: str):
-            return boto3.client("bedrock-agentcore-control", region_name=region)
+            return session.client("bedrock-agentcore-control", region_name=region, config=config)
+
+    clients: dict[str, Any] = {}
+    clients_lock = threading.Lock()  # boto3 client creation is not thread-safe
+
+    def control_client(region: str):
+        with clients_lock:
+            if region not in clients:
+                clients[region] = control_client_factory(region)
+            return clients[region]
 
     def limit(runtime_arn: str) -> float:
         try:
             region = runtime_arn.split(":")[3]
             runtime_id = runtime_arn.rsplit("/", 1)[-1]
-            runtime = control_client_factory(region).get_agent_runtime(agentRuntimeId=runtime_id)
+            runtime = control_client(region).get_agent_runtime(agentRuntimeId=runtime_id)
             lifetime = (runtime.get("lifecycleConfiguration") or {}).get("maxLifetime", DEFAULT_MAX_LIFETIME_S)
         except Exception as exc:  # noqa: BLE001 - an unknown lifetime must not hand out expiring sessions
             logger.warning("Could not read maxLifetime of %s; not pre-opening it: %s", _short(runtime_arn), exc)

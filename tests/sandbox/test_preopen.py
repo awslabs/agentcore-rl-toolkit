@@ -435,6 +435,124 @@ def test_max_idle_from_lifetime():
     assert limit(ARN_A) == 3000
     assert limit(ARN_B) == 28800 - 600  # AgentCore's default maxLifetime
     assert limit(ARN_A.replace("task_a", "missing")) == 0  # unknown lifetime: not pre-opened
-    assert regions == ["us-west-2"] * 3
+    assert regions == ["us-west-2"]  # one control client per region
     per_key = max_idle_from_lifetime(lambda key: 1000 if key == ARN_A else 0, control_client_factory=factory)
     assert per_key(ARN_A) == 2600
+
+
+def test_max_idle_from_lifetime_builds_one_client_per_region_under_concurrency():
+    created = []
+    barrier = threading.Barrier(8)
+
+    def factory(region):
+        created.append(region)
+        time.sleep(0.05)  # widen the creation race
+        control = MagicMock()
+        control.get_agent_runtime.return_value = {"lifecycleConfiguration": {"maxLifetime": 3600}}
+        return control
+
+    limit = max_idle_from_lifetime(600, control_client_factory=factory)
+    results = []
+
+    def lookup():
+        barrier.wait()
+        results.append(limit(ARN_A))
+
+    threads = [threading.Thread(target=lookup) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == [3000] * 8
+    assert created == ["us-west-2"]
+
+
+@pytest.mark.asyncio
+async def test_failed_key_backs_off_before_restarting(env):
+    log, clients, factory = env
+    attempts = []
+
+    def failing_factory(arn):
+        client = factory(arn)
+
+        def start(session_id):
+            attempts.append(time.monotonic())
+            raise RuntimeError("throttled")
+
+        client.start = start
+        return client
+
+    pre = SandboxPreopener(max_preopened=1, client_factory=failing_factory)
+    pre.reserve(upcoming=[ARN_A])
+    while not attempts:
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)
+    for _ in range(5):  # each claim refills; none may restart the key during its backoff
+        assert await pre.claim(ARN_A) is None
+    await asyncio.sleep(0.2)
+    assert len(attempts) == 1
+    await asyncio.sleep(1.0)  # the first backoff is 1 s; the retry timer restarts the key
+    assert len(attempts) == 2
+    assert attempts[1] - attempts[0] >= 1.0
+    await pre.aclose()
+
+
+@pytest.mark.asyncio
+async def test_successful_start_resets_the_backoff(env):
+    log, clients, factory = env
+    pre = SandboxPreopener(max_preopened=1, client_factory=factory)
+    pre._record_start(ARN_A, ok=False)
+    pre._record_start(ARN_A, ok=False)
+    assert pre._failures[ARN_A] == 2
+    pre._record_start(ARN_A, ok=True)
+    assert ARN_A not in pre._failures and ARN_A not in pre._retry_at
+    await pre.aclose()
+
+
+@pytest.mark.asyncio
+async def test_release_does_not_wait_behind_pre_open_starts(env):
+    log, clients, factory = env
+    gate = threading.Event()
+
+    def blocking_factory(arn):
+        client = factory(arn)
+        client.block_all = gate
+        return client
+
+    pre = SandboxPreopener(max_preopened=40, client_factory=blocking_factory)
+    pre.reserve(upcoming=[ARN_A] * 40)
+    await settle()  # 40 blocked starts: more than the default executor's 32 threads
+    await asyncio.wait_for(pre.release(ARN_B, "claimed-session"), timeout=2)
+    assert "claimed-session" in stopped(log)
+    gate.set()
+    await pre.aclose()
+
+
+@pytest.mark.asyncio
+async def test_release_after_aclose_still_stops(env):
+    log, clients, factory = env
+    pre = SandboxPreopener(max_preopened=1, client_factory=factory)
+    pre.reserve(upcoming=[])
+    await pre.aclose()
+    await pre.release(ARN_A, "late")
+    assert "late" in stopped(log)
+
+
+def test_stop_all_at_exit_continues_past_a_failing_stop(env):
+    log, clients, factory = env
+    pre = SandboxPreopener(max_preopened=2, client_factory=factory)
+    done = MagicMock()
+    done.done.return_value = True
+    a, b = MagicMock(key=ARN_A, session_id="s-a"), MagicMock(key=ARN_B, session_id="s-b")
+    pre._ready[ARN_A].append(a)
+    pre._ready[ARN_B].append(b)
+    calls = []
+
+    def stop(key, session_id):
+        calls.append(session_id)
+        if session_id == "s-a":
+            raise RuntimeError("boom")
+
+    pre._stop_sync = stop
+    pre._stop_all_sync()
+    assert calls == ["s-a", "s-b"]
