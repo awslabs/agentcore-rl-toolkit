@@ -49,3 +49,13 @@ CLAUDE.local.md
 
 .bedrock_agentcore.yaml
 .bedrock_agentcore/
+
+# AgentCore CLI projects created by the example deployment recipes. Their
+# agentcore/aws-targets.json records the target AWS account after a deploy.
+examples/strands_math_agent/strandsmath/
+examples/strands_appworld_agent/appworld/
+examples/strands_migration_agent/migrationbench/
+examples/strands_officebench_agent/officebench/
+examples/strands_taubench_agent/taubench/
+examples/biomni_research_agent/biomni/
+examples/sandbox_quickstart/sandboxquickstart/

@@ -7,3 +7,6 @@ __pycache__/
 .bedrock_agentcore/
 config.yaml
 README.md
+
+# AgentCore CLI project for this example (see README)
+biomni/
