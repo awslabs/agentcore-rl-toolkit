@@ -14,6 +14,14 @@
         max_rollout_time: 1800
         tps_limit: 25                # new rollout sessions per second
         model_id: null               # defaults to args.hf_checkpoint
+        chat_template_kwargs: null   # gateway renderer's apply_chat_template kwargs, e.g. {enable_thinking: false}
+        sandbox_preopen:             # optional; see designs/sandbox_lookahead_preopen.md
+          runtime_arn_path: task.runtime_arn   # payload path of the task sandbox Runtime ARN
+          lookahead_batches: 1       # batches ahead announced by LookaheadDataSource
+          max_preopened: 256         # cap on sessions started ahead of demand
+          rollout_budget_s: null     # longest a rollout holds its sandbox; defaults to max_rollout_time
+          rollout_budget_paths: []   # payload fields summed into a per-task budget, plus rollout_budget_s
+          max_idle_s: null           # longest unclaimed wait; defaults to maxLifetime - rollout budget
 
 Each rollout runs ``{**metadata.payload, "_config": {base_url, model_id, api_key}}``
 in its own ``RolloutSession`` and reads a scalar ``reward`` from the returned dict.
@@ -47,10 +55,23 @@ from agentcore_rl_toolkit.rollout_gateway.gateway import RolloutGateway
 from agentcore_rl_toolkit.rollout_gateway.sampling_backends.sglang_http import SglangHttpBackend
 from agentcore_rl_toolkit.rollout_session.errors import RolloutContractError
 from agentcore_rl_toolkit.rollout_session.factory import make_session, resolve_backend
+from agentcore_rl_toolkit.sandbox.preopen import ClaimedSession, SandboxPreopener, max_idle_from_lifetime
 
 logger = logging.getLogger(__name__)
 
 _STATUS = {s.value: Sample.Status(s.value) for s in Sample.Status}
+
+# SGLang's scheduler rejects inputs of ``context_len - 1 - 5`` tokens or more
+# (``max_req_input_len`` in tp_worker.py, checked in managers/utils.py), so the usable
+# budget is six tokens short of the context length.
+_SGLANG_RESERVED_TOKENS = 6
+
+
+def _gateway_context_budget(args: Namespace) -> int:
+    """Token budget for the gateway's clamp; 0 (no clamp) when the context length is unknown."""
+    context_length = getattr(args, "sglang_context_length", None) or 0
+    return max(context_length - _SGLANG_RESERVED_TOKENS, 0) if context_length else 0
+
 
 _REQUIRED = ("rollout_session_backend",)
 
@@ -64,6 +85,8 @@ class AgentCoreRLConfig:
     tps_limit: int = 25
     gateway_port: int = 0
     history_mode: str = "linear"
+    chat_template_kwargs: dict[str, Any] | None = None
+    sandbox_preopen: dict[str, Any] | None = None
 
     @classmethod
     def from_args(cls, args: Namespace) -> AgentCoreRLConfig:
@@ -77,7 +100,7 @@ class AgentCoreRLConfig:
         missing = [name for name in _REQUIRED if getattr(config, name) is None]
         if missing:
             raise ValueError(
-                f"Missing required config key(s): {missing}. " "Set them in the YAML passed to --custom-config-path."
+                f"Missing required config key(s): {missing}. Set them in the YAML passed to --custom-config-path."
             )
         return config
 
@@ -91,7 +114,7 @@ class AgentCoreRLService(metaclass=SingletonMeta):
         router_url = f"http://{args.sglang_router_ip}:{args.sglang_router_port}"
         self.gateway = RolloutGateway(
             backend=SglangHttpBackend(router_url),
-            renderer=HfTemplateRenderer(tokenizer),
+            renderer=HfTemplateRenderer(tokenizer, chat_template_kwargs=self.config.chat_template_kwargs),
             tokenizer=tokenizer,
             history_mode=self.config.history_mode,
         )
@@ -106,7 +129,99 @@ class AgentCoreRLService(metaclass=SingletonMeta):
         # Fail at startup, not on every rollout, if the backend path does not resolve.
         resolve_backend(self.config.rollout_session_backend["backend"])
         self.session_rate_limiter = LocalRateLimiter(self.config.tps_limit)
+        self.preopen = PreopenSettings.from_config(self.config.sandbox_preopen)
+        self.preopener = (
+            SandboxPreopener(
+                max_preopened=self.preopen.max_preopened,
+                start_limiter=self.session_rate_limiter,
+                max_idle_s=self.preopen.idle_limit(self.config.max_rollout_time),
+            )
+            if self.preopen
+            else None
+        )
         logger.info("[agentcore] gateway=%s sglang=%s model_id=%s", self.base_url, router_url, self.model_id)
+
+
+@dataclasses.dataclass(frozen=True)
+class PreopenSettings:
+    """The ``sandbox_preopen`` config block."""
+
+    runtime_arn_path: tuple[str, ...]
+    lookahead_batches: int = 1
+    max_preopened: int = 256
+    max_idle_s: float | None = None
+    rollout_budget_s: float | None = None
+    rollout_budget_paths: tuple[tuple[str, ...], ...] = ()
+    # Per-key rollout budgets read from payloads (rollout_budget_paths); filled by key().
+    _budgets: dict[str, float] = dataclasses.field(default_factory=dict, compare=False, repr=False)
+
+    @classmethod
+    def from_config(cls, block: dict[str, Any] | None) -> PreopenSettings | None:
+        if not block:
+            return None
+        unknown = set(block) - {
+            "runtime_arn_path",
+            "lookahead_batches",
+            "max_preopened",
+            "max_idle_s",
+            "rollout_budget_s",
+            "rollout_budget_paths",
+        }
+        if unknown:
+            raise ValueError(f"Unknown sandbox_preopen key(s): {sorted(unknown)}")
+        if "runtime_arn_path" not in block:
+            raise ValueError("sandbox_preopen.runtime_arn_path is required")
+        settings = cls(
+            runtime_arn_path=tuple(str(block["runtime_arn_path"]).split(".")),
+            lookahead_batches=int(block.get("lookahead_batches", 1)),
+            max_preopened=int(block.get("max_preopened", 256)),
+            max_idle_s=_optional_float(block.get("max_idle_s")),
+            rollout_budget_s=_optional_float(block.get("rollout_budget_s")),
+            rollout_budget_paths=tuple(tuple(str(p).split(".")) for p in block.get("rollout_budget_paths") or ()),
+        )
+        if settings.lookahead_batches < 0 or settings.max_preopened < 0:
+            raise ValueError("sandbox_preopen.lookahead_batches and max_preopened must be nonnegative")
+        return settings
+
+    def idle_limit(self, max_rollout_time: float):
+        """The pre-opener's ``max_idle_s``: ``max_idle_s`` if set, else maxLifetime minus the rollout budget.
+
+        The rollout budget is ``rollout_budget_s`` plus, with ``rollout_budget_paths``, the sum of
+        those payload values for the key's task. ``rollout_budget_s`` defaults to 0 with paths and to
+        ``max_rollout_time`` without them; a key with paths but no recorded payload uses
+        ``max_rollout_time``.
+        """
+        if self.max_idle_s is not None:
+            return self.max_idle_s
+        if not self.rollout_budget_paths:
+            return max_idle_from_lifetime(
+                self.rollout_budget_s if self.rollout_budget_s is not None else max_rollout_time
+            )
+        return max_idle_from_lifetime(lambda key: self._budgets.get(key, max_rollout_time))
+
+    def key(self, payload: dict[str, Any] | None) -> str | None:
+        """The task Runtime ARN at ``runtime_arn_path`` in ``payload``, or None.
+
+        With ``rollout_budget_paths``, also records the payload's rollout budget for the key.
+        """
+        value = _lookup(payload, self.runtime_arn_path)
+        if not (isinstance(value, str) and value):
+            return None
+        if self.rollout_budget_paths:
+            parts = [_lookup(payload, path) for path in self.rollout_budget_paths]
+            if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in parts):
+                budget = (self.rollout_budget_s or 0.0) + sum(parts)
+                self._budgets[value] = max(budget, self._budgets.get(value, 0.0))
+        return value
+
+
+def _lookup(payload: Any, path: tuple[str, ...]) -> Any:
+    value = payload
+    for part in path:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
 
 
 async def generate(args: Namespace, sample: Sample, sampling_params: dict[str, Any]) -> list[Sample]:
@@ -115,14 +230,56 @@ async def generate(args: Namespace, sample: Sample, sampling_params: dict[str, A
     # slime clears use_score_centering in the args it passes for evaluation.
     top_k = _score_centering_top_k(args)
     payload = _build_payload(sample)
-    sid = str(uuid.uuid4())
+    key = service.preopen.key(payload) if service.preopener else None
+    claim = await service.preopener.claim(key) if key else None
+    sid = claim.session_id if claim else str(uuid.uuid4())
     sample.session_id = sid
+    if key:
+        sample.metadata = {**(sample.metadata or {}), "preopen": _preopen_metadata(claim)}
+        logger.info(
+            "[agentcore] preopened=%d preopen_wait_s=%.3f preopen_idle_s=%.1f sid=%s",
+            int(bool(claim and claim.preopened)),
+            claim.wait_s if claim else 0.0,
+            claim.idle_s if claim else 0.0,
+            sid,
+        )
+    try:
+        return await _generate(service, args, sample, sampling_params, payload, sid, top_k)
+    finally:
+        if key:
+            # The harness stops its sandbox on its own exit path; this covers rollouts whose
+            # harness invocation failed before reaching it. Stopping twice is a no-op.
+            await service.preopener.release(key, sid)
+
+
+def _optional_float(value: Any) -> float | None:
+    return None if value is None else float(value)
+
+
+def _preopen_metadata(claim: ClaimedSession | None) -> dict[str, Any]:
+    if claim is None:
+        return {"preopened": False, "wait_s": 0.0, "idle_s": 0.0}
+    return {"preopened": claim.preopened, "wait_s": claim.wait_s, "idle_s": claim.idle_s}
+
+
+async def _generate(
+    service: AgentCoreRLService,
+    args: Namespace,
+    sample: Sample,
+    sampling_params: dict[str, Any],
+    payload: dict[str, Any],
+    sid: str,
+    top_k: int,
+) -> list[Sample]:
     # The session id doubles as the gateway's trajectory key, carried in the api-key slot.
     task = {**payload, "_config": {"base_url": service.base_url, "model_id": service.model_id, "api_key": sid}}
 
     service.gateway.create_session(
         sid,
         sampling_defaults=sampling_params,
+        # The engine's usable context; the gateway clamps each turn to it, and answers
+        # context_length_exceeded instead of forwarding a request SGLang would reject.
+        max_context_tokens=_gateway_context_budget(args),
         num_top_logprobs=top_k,
         validate_sampling_params=_score_centering_validator(args) if top_k else None,
     )
@@ -171,7 +328,7 @@ def _build_payload(sample: Sample) -> dict[str, Any]:
     payload = metadata.get("payload")
     if not isinstance(payload, dict):
         raise ValueError(
-            "Dataset row has no `payload` field in its metadata. " 'Author rows as {"metadata": {"payload": {...}}}.'
+            'Dataset row has no `payload` field in its metadata. Author rows as {"metadata": {"payload": {...}}}.'
         )
     if "_config" in payload:
         raise ValueError("Dataset payload must not contain reserved field '_config'")
