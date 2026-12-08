@@ -49,6 +49,8 @@ def gateway(method: str, params: dict) -> dict | int:
         raise InfraError(f"search HTTP {r.status_code}: {r.text[:200]}")
     if r.status_code == 429 or (r.status_code == 200 and "Error code 429" in r.text[:2000]):
         raise Throttled(f"search throttled: {r.text[:200]}")
+    if r.status_code in (401, 403):  # the caller may not invoke the gateway: a deployment error, not the model's
+        raise InfraError(f"search gateway HTTP {r.status_code}: {r.text[:200]}")
     if r.status_code != 200:
         return r.status_code
     try:
@@ -68,7 +70,7 @@ def search_tool_name() -> str:
     global _search_tool
     if _search_tool is None:
         listed = gateway("tools/list", {})
-        if isinstance(listed, int):  # e.g. 403: the caller may not invoke the gateway
+        if isinstance(listed, int):  # another client error, e.g. 404: a wrong gateway URL
             raise InfraError(f"search gateway tools/list HTTP {listed}")
         names = [t["name"] for t in listed["tools"]]
         _search_tool = next(n for n in names if n.endswith("___WebSearch"))
@@ -95,10 +97,19 @@ def search(query: str, max_results: int, exclude_domains=()) -> list[dict] | int
         raise InfraError(f"search returned a malformed result ({type(e).__name__})") from None
 
 
-def fetch_text(url: str) -> str:
-    """A page's main text (HTML, PDF or JSON), or an error message for the model."""
+def fetch_text(url: str, blocked=None) -> str:
+    """A page's main text (HTML, PDF or JSON), or an error message for the model. blocked(url) -> bool is checked at
+    every redirect, before the next request."""
+
+    def check(request):
+        if blocked and blocked(str(request.url)):
+            raise PermissionError
+
     try:
-        r = httpx.get(url, headers={"User-Agent": UA}, timeout=30, follow_redirects=True)
+        with httpx.Client(follow_redirects=True, timeout=30, event_hooks={"request": [check]}) as client:
+            r = client.get(url, headers={"User-Agent": UA})
+    except PermissionError:
+        return "Error: this URL is not accessible."
     except httpx.TimeoutException:
         return "Error: request timed out."
     except httpx.HTTPError as e:

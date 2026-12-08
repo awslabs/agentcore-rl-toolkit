@@ -1,11 +1,12 @@
 """HSCodeComp's tools: web_search, web_extract, get_hs_subcategories, get_hs_code_info, validate_hs_code,
 search_rulings and read_ruling.
 
-- web_search: the shared Web Search Tool (search_agent.web), 5 results. Leakage control: huggingface.co is excluded by
-  the request's domain filter; URLs under github.com/AIDC-AI (the benchmark's repository) are dropped here, since the
-  filter matches whole domains.
+- web_search: the shared Web Search Tool (search_agent.web), 5 results.
 - web_extract: the shared fetch with text extraction. CROSS ruling pages are a JavaScript app, so ruling URLs are
   served from the CROSS JSON API, which returns the full ruling text.
+- Leakage control (both web tools): huggingface.co and hf.co are excluded (also by the search's domain filter), and so
+  is the benchmark's repository (AIDC-AI/Marco-Search-Agent, which holds the test set with its answers) on any host
+  or mirror: a URL is checked after percent-decoding, and a fetch is checked again at every redirect.
 - get_hs_subcategories, get_hs_code_info, validate_hs_code: the HTS 2025 Revision 15 tree in HTS_DATA_DIR (default
   data/hscodecomp/hts). Ported from AIDC-AI/Marco-Search-Agent@2be90e40,
   Marco-DeepResearch-Family/HSCodeComp/code/custom_hts_tools.py (Apache-2.0); tool logic, outputs and schemas are
@@ -15,8 +16,9 @@ search_rulings and read_ruling.
   goods description. No network access.
 
 Withholding (a generated training task, `withhold`): search results whose URL, title or text contains a withheld
-string (case-insensitive; e.g. the task's source ruling number) are dropped, URLs containing one are not fetched, and
-rulings whose number contains one are left out.
+string (e.g. the task's source ruling number) are dropped, URLs and fetched pages containing one are not shown, and
+rulings whose number contains one are left out. Withheld strings are normalized as ruling numbers are (case, spaces
+and punctuation, an NY/HQ prefix), so "NY N300700", "n300700" and "N300700" are the same.
 
 Tool output is cut at 20,000 characters. An unavailable search gateway or CROSS API (InfraError) is recorded in
 `state`, so the app stops the episode and fails the rollout instead of showing the error to the model.
@@ -31,7 +33,7 @@ import threading
 from collections import Counter
 from pathlib import Path
 from typing import Dict, List
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import httpx
 from strands import tool
@@ -39,20 +41,34 @@ from strands import tool
 from search_agent import web
 from search_agent.web import InfraError
 
-EXCLUDE_DOMAINS = ["huggingface.co"]
-EXCLUDE_URL_PREFIXES = ["https://github.com/aidc-ai/", "http://github.com/aidc-ai/", "https://www.github.com/aidc-ai/"]
+EXCLUDE_DOMAINS = ["huggingface.co", "hf.co"]
+EXCLUDE_REPO = "aidc-ai/marco-search-agent"  # the benchmark's repository, on any host (github, raw, api, mirrors)
+GITHUB_HOSTS = ("github.com", "githubusercontent.com", "githubassets.com")
 MAX_RESULTS = 5
 MAX_TOOL_CHARS = 20000
 CROSS_RULING = re.compile(r"rulings\.cbp\.gov/(?:ruling|api/ruling)/([A-Za-z0-9]+)")
 
 
+def normalize(record: str) -> str:
+    """A ruling number or withheld string as ruling numbers are compared: alphanumerics, lowercase, no NY/HQ prefix."""
+    n = re.sub(r"[^a-z0-9]", "", str(record).lower())
+    return n[2:] if n.startswith(("ny", "hq")) and len(n) > 7 else n
+
+
+def withheld(text: str, withhold=()) -> bool:
+    t = (text or "").lower()
+    return any(w in t for w in withhold)
+
+
 def blocked(url: str, withhold=()) -> bool:
-    u = (url or "").lower()
+    u = unquote(url or "").lower()
     host = urlparse(u).hostname or ""
+    on = lambda domains: any(host == d or host.endswith("." + d) for d in domains)  # noqa: E731
     return (
-        any(host == d or host.endswith("." + d) for d in EXCLUDE_DOMAINS)
-        or any(u.startswith(p) for p in EXCLUDE_URL_PREFIXES)
-        or any(w in u for w in withhold)
+        on(EXCLUDE_DOMAINS)
+        or EXCLUDE_REPO in u
+        or (on(GITHUB_HOSTS) and "/aidc-ai/" in urlparse(u).path + "/")
+        or withheld(u, withhold)
     )
 
 
@@ -64,7 +80,7 @@ def web_search(query: str, withhold=()) -> str:
         r
         for r in results
         if not blocked(r.get("url", ""), withhold)
-        and not any(w in f"{r.get('title', '')} {r.get('text', '')}".lower() for w in withhold)
+        and not withheld(f"{r.get('title', '')} {r.get('text', '')}", withhold)
     ]
     if not results:
         return "No results found."
@@ -78,7 +94,8 @@ def web_extract(url: str, withhold=()) -> str:
         return "Error: this URL is not accessible."
     m = CROSS_RULING.search(url)
     if not m:
-        return web.fetch_text(url)
+        text = web.fetch_text(url, blocked=lambda u: blocked(u, withhold))
+        return "Error: this URL is not accessible." if withheld(text, withhold) else text
     try:
         r = httpx.get(
             f"https://rulings.cbp.gov/api/ruling/{m.group(1)}",
@@ -457,7 +474,7 @@ def search_rulings(query: str, max_results: int = 6, withhold=()) -> str:
     if not q:
         return "Error: the query has no searchable words."
     ranked = _bm25(q, postings, lengths, avg)
-    hits = [rows[i] for i in ranked if not any(w in rows[i]["number"].lower() for w in withhold)]
+    hits = [rows[i] for i in ranked if not withheld(normalize(rows[i]["number"]), withhold)]
     k = max(1, min(int(max_results or 6), 10))
     if not hits:
         return f"No rulings match '{query}'."
@@ -474,10 +491,9 @@ def search_rulings(query: str, max_results: int = 6, withhold=()) -> str:
 def read_ruling(number: str, withhold=()) -> str:
     """The full text of one ruling of the local corpus."""
     _, by, *_ = _load_rulings()
-    n = re.sub(r"[^A-Za-z0-9]", "", str(number)).upper()
-    n = n[2:] if n.startswith(("NY", "HQ")) and len(n) > 7 else n
-    r = by.get(n)
-    if r is None or any(w in n.lower() for w in withhold):
+    n = normalize(number)
+    r = by.get(n.upper())
+    if r is None or withheld(n, withhold):
         return f"Error: ruling {number} is not in the ruling corpus."
     return re.sub(r"^\[evidence #\d+\]\s*", "", r["text"])
 
@@ -514,7 +530,7 @@ READ_RULING_SCHEMA = {
 
 def make_tools(state: dict, withhold=()) -> list:
     """The seven tools of one episode, withholding `withhold`."""
-    withhold = tuple(w.strip().lower() for w in withhold if w and w.strip())
+    withhold = tuple(n for n in (normalize(w) for w in withhold if w) if n)
 
     def guarded(fn, *args) -> str:
         try:

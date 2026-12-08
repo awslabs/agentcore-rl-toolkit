@@ -92,7 +92,8 @@ async def evaluate(args, jobs, result_path):
     finally:
         await close_shared_agentcore_clients()
     logger.info("Successful invocations: %d/%d", len(rewards), len(jobs))
-    logger.info("Accuracy: %.4f", sum(rewards) / len(rewards) if rewards else 0.0)
+    logger.info("Accuracy (failed invocations count as 0): %.4f", sum(rewards) / len(jobs) if jobs else 0.0)
+    logger.info("Accuracy over successful invocations: %.4f", sum(rewards) / len(rewards) if rewards else 0.0)
     logger.info("Refusals (scored 0): %d", refusals)
     logger.info("Total time=%.1fs results=%s", time.monotonic() - benchmark_start, result_path)
 
