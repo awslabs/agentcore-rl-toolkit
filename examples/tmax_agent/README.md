@@ -207,3 +207,7 @@ bash examples/tmax_agent/train/verl/megatron_lora_sync_grpo.sh
 
 Training parameters are in [`megatron_lora_sync_grpo.sh`](train/verl/megatron_lora_sync_grpo.sh);
 rollout settings are in [`agentcore_agent.yaml`](train/verl/agentcore_agent.yaml).
+
+[`megatron_lora_async_grpo.sh`](train/verl/megatron_lora_async_grpo.sh) trains asynchronously
+on separate trainer and rollout nodes, with DAPO group filtering. Set `TRAIN_NNODES` and
+`ROLLOUT_NNODES` instead of `NNODES`.
