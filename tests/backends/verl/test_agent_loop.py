@@ -89,6 +89,12 @@ def _wire_result(loop, result: dict[str, Any], *, drive_turns: int = 1, error: E
     return fake_invoke
 
 
+HEALER_ZERO = {
+    f"linear_healer_{k}": 0.0
+    for k in ("healed_turns", "healed_prefix_tokens", "nonlinear", "close_unresolved", "unhealable")
+}
+
+
 async def test_run_end_to_end_inline_reward():
     llm = FakeLLMServerClient()
     loop = _make_loop(llm)
@@ -114,7 +120,10 @@ async def test_run_end_to_end_inline_reward():
     assert out.extra_fields["metrics"] == {
         "acr_failed": 0.0,
         "num_trace_records": 1.0,
+        "reward": 0.75,
+        **HEALER_ZERO,
     }
+    assert "data_source" not in out.extra_fields  # the row had none
     assert "num_trace_records" not in out.extra_fields
 
     # invoke wiring: sid is a 36-char uuid used as both ACR session id and Bearer sid
@@ -203,7 +212,12 @@ async def test_agent_error_with_trace_scores_zero():
     outputs = await loop.run({}, payload={"prompt": "hi"})
     assert outputs[0].reward_score == 0.0
     assert "boom" in outputs[0].extra_fields["acr_error"]
-    assert outputs[0].extra_fields["metrics"] == {"acr_failed": 1.0, "num_trace_records": 1.0}
+    assert outputs[0].extra_fields["metrics"] == {
+        "acr_failed": 1.0,
+        "num_trace_records": 1.0,
+        "reward": 0.0,
+        **HEALER_ZERO,
+    }
     assert outputs[0].extra_fields["reward_extra_info"] == {"agent_reward": 0.0}
     assert sum(outputs[0].response_mask) == 2
     loop.test_client.stop_session.assert_awaited_once_with(invoke.calls[0]["session_id"])
@@ -421,3 +435,12 @@ async def test_reward_extra_info_keys_are_stable_across_loop_instances():
         "agent_reward": 0.0,
     }
     assert set(successful) == set(failed)
+
+
+async def test_session_metrics_carry_the_rows_data_source():
+    """AgentLoopMetricsMixin reduces session metrics per data_source as well."""
+    loop = _make_loop()
+    _wire_result(loop, {"reward": 1.0})
+    outputs = await loop.run({}, payload={"prompt": "hi"}, data_source="claude_code", uid="u1")
+    assert outputs[0].extra_fields["data_source"] == "claude_code"
+    assert outputs[0].extra_fields["metrics"]["reward"] == 1.0

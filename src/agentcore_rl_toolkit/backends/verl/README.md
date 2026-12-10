@@ -221,7 +221,14 @@ across the triggers of a step (separate-async with `parameter_sync_step > 1`) ra
 than being sample-weighted-averaged. The metric mixins add
 `agent_loop/<name>/{mean,min,max,sum}` for every metric an agent loop reports
 through `AgentLoopOutput.extra_fields`, plus `critic/advantages/zero_mean` and
-`critic/advantages/zero_pass_mean` for collapsed GRPO groups.
+`critic/advantages/zero_pass_mean` for collapsed GRPO groups. `AgentCoreAgentLoop`
+reports `acr_failed`, `num_trace_records` (training rows the session produced),
+`reward`, and in linear history mode the gateway's `linear_healer_*` counters
+(`linear_healer_nonlinear` and the rest). Sessions of rows with a `data_source`
+are also reduced per source, the way verl splits validation metrics:
+`agent_loop/by_data_source/<source>/<name>/{mean,sum}` and
+`agent_loop/by_data_source/<source>/sessions`. A source may contain `/`; the
+metric name and statistic are always the last two segments.
 
 ## Token budgets
 
