@@ -85,6 +85,10 @@ Each rollout ends with one JSON line in the harness runtime log:
 | `verifier_exit_code`, `verifier_timed_out`, `verifier_stdout`, `verifier_stderr` | Verifier result |
 | `trace_id` | Trace of this rollout in `aws/spans` |
 
+`steps` counts model calls whose response parsed, while `max_steps` counts every
+model call, including format errors. A rollout that stops with `LimitsExceeded`
+therefore has `steps + len(format_errors) == max_steps`.
+
 CloudWatch Logs Insights reads these fields directly:
 
 ```
