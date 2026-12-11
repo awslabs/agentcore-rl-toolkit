@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "strands-search-agent"
 version = "0.1.0"
-description = "Example: Strands search agents (HSCodeComp) trained with Bedrock AgentCore RL Toolkit"
+description = "Example: Strands search agents (HSCodeComp, SealQA, LiveBrowseComp) trained and evaluated with Bedrock AgentCore RL Toolkit"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -18,6 +18,12 @@ dependencies = [
     "lxml",
     "pypdf",
 ]
+
+[project.optional-dependencies]
+# search_agent.sealqa.tasks: the tasks from Hugging Face
+sealqa = ["datasets"]
+# search_agent.livebrowsecomp.tasks: the tasks from Hugging Face
+livebrowsecomp = ["datasets"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/search_agent"]

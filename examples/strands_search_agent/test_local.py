@@ -1,7 +1,7 @@
 """Run a search agent locally, without AgentCore Runtime: the episode runs in this process.
 
-HSCodeComp needs SEARCH_GATEWAY_URL, the HTS tables and the ruling corpus (data/hscodecomp/), and AWS credentials for
-Bedrock and the gateway.
+The web agents need SEARCH_GATEWAY_URL and AWS credentials for Bedrock and the gateway; HSCodeComp also needs the HTS
+tables and the ruling corpus (data/hscodecomp/).
 
     python test_local.py --tasks tasks.jsonl --model_id us.anthropic.claude-opus-5 \
         --bedrock_fields '{"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}'
@@ -12,8 +12,14 @@ import json
 from pathlib import Path
 
 from search_agent.hscodecomp import agent as hscodecomp_agent
+from search_agent.livebrowsecomp import agent as livebrowsecomp_agent
+from search_agent.sealqa import agent as sealqa_agent
 
-BENCHMARKS = {"hscodecomp": hscodecomp_agent.run}  # benchmark -> run(payload)
+BENCHMARKS = {  # benchmark -> run(payload)
+    "hscodecomp": hscodecomp_agent.run,
+    "livebrowsecomp": livebrowsecomp_agent.run,
+    "sealqa": sealqa_agent.run,
+}
 
 
 def main():
