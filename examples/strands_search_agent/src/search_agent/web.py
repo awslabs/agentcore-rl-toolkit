@@ -27,6 +27,7 @@ from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
 from botocore.config import Config
 from bs4 import BeautifulSoup
+from strands import tool
 
 GATEWAY_URL = os.environ.get("SEARCH_GATEWAY_URL", "")
 WIKIPEDIA_SERVICE_URL = os.environ.get("WIKIPEDIA_SERVICE_URL", "")
@@ -270,3 +271,49 @@ def pdf_text(data: bytes) -> str:
         return f"Error: could not read the PDF ({type(e).__name__})."
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text or "Error: no extractable text in this PDF."
+
+
+def search_and_visit(state: dict, blocklist: Blocklist, max_tool_chars: int = 40000) -> list:
+    """The `search` (10 results) and `visit` tools of the web agents, with the benchmark's blocklist. Output is cut at
+    max_tool_chars; an InfraError is recorded in state (the episode then fails the rollout)."""
+
+    def guarded(fn, *args) -> str:
+        try:
+            out = fn(*args)
+        except InfraError as e:
+            state["infra_error"] = str(e)
+            return "The tool is unavailable."
+        return out[:max_tool_chars] + "\n[output truncated]" if len(out) > max_tool_chars else out
+
+    @tool(
+        name="search",
+        description="Perform a web search. Returns up to 10 results, each with its URL and a text snippet.",
+        inputSchema={
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "The search query."}},
+            "required": ["query"],
+        },
+    )
+    def search_tool(query: str) -> str:
+        return guarded(search_text, query, 10, blocklist)
+
+    @tool(
+        name="visit",
+        description="Open a web page (HTML, PDF, or JSON) and return its content summarized toward the given "
+        "information goal.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "url": {"type": "string", "description": "The URL of the page to open."},
+                "goal": {
+                    "type": "string",
+                    "description": "The specific information you want to obtain from this page.",
+                },
+            },
+            "required": ["url", "goal"],
+        },
+    )
+    def visit_tool(url: str, goal: str) -> str:
+        return guarded(visit, url, goal, blocklist)
+
+    return [search_tool, visit_tool]

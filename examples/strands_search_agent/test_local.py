@@ -12,9 +12,14 @@ import json
 from pathlib import Path
 
 from search_agent.hscodecomp import agent as hscodecomp_agent
+from search_agent.livebrowsecomp import agent as livebrowsecomp_agent
 from search_agent.sealqa import agent as sealqa_agent
 
-BENCHMARKS = {"hscodecomp": hscodecomp_agent.run, "sealqa": sealqa_agent.run}  # benchmark -> run(payload)
+BENCHMARKS = {  # benchmark -> run(payload)
+    "hscodecomp": hscodecomp_agent.run,
+    "livebrowsecomp": livebrowsecomp_agent.run,
+    "sealqa": sealqa_agent.run,
+}
 
 
 def main():
