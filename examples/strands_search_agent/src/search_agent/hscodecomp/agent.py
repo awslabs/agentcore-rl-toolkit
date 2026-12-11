@@ -1,17 +1,10 @@
-"""HSCodeComp: classify an e-commerce product listing into its 10-digit US HTS code.
-
-The system prompt is HSCodeComp's, with the General Rules of Interpretation (prompts/, translated from Chinese); the
-user message is the task's question; the seven tools are in tools.py. 40 turns, 8K output tokens per turn, 128K
-context; there is no forced answer, so an episode that runs out of turns or context has no answer. The reward is the
-10-digit match. A generated training task may withhold records (its source ruling) from the tools. An unavailable
-search gateway fails the rollout instead of reaching the model.
-"""
+"""HSCodeComp: classify an e-commerce product listing into its 10-digit US HTS code; the reward is the 10-digit
+match."""
 
 import logging
 from pathlib import Path
 
 from strands import Agent
-from strands.agent.conversation_manager import NullConversationManager
 from strands.hooks import BeforeModelCallEvent, HookProvider
 from strands.types.exceptions import ContextWindowOverflowException, MaxTokensReachedException
 
@@ -31,7 +24,9 @@ MAX_CONTEXT = 131072  # prompt + maximum output, the vLLM rule
 
 
 class _Guard(HookProvider):
-    """Stops the episode before a model call that would not fit the context, or after an infrastructure error."""
+    """Ends the episode before a model call whose prompt plus MAX_TOKENS exceeds MAX_CONTEXT, so every model gets the
+    same 128K budget whatever its own window, and after a tool's infrastructure error, so the rollout fails instead of
+    the model continuing without the tool."""
 
     def __init__(self, state: dict):
         self.state = state
@@ -56,7 +51,7 @@ def run(payload: dict) -> dict:
         tools=make_tools(state, request.withhold),
         system_prompt=SYSTEM_PROMPT,
         hooks=[_Guard(state)],
-        conversation_manager=NullConversationManager(),
+        context_manager=False,
         callback_handler=None,
     )
     try:

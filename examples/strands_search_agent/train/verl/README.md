@@ -52,17 +52,10 @@ export CHECKPOINT_DIR=/path/to/checkpoints
 bash examples/strands_search_agent/train/verl/hscodecomp/fsdp_lora_sync_grpo_qwen3.6-27b.sh
 ```
 
-The recipe is one stage from Qwen3.6-27B with one setting throughout:
-- GRPO with thinking off, LoRA r32.
-- 64 tasks × 8 rollouts per step, in one update.
-- Group-normalized advantages; the loss is summed over each trajectory's tokens and averaged over trajectories.
-- KL 0.03 (`low_var_kl`) to the base model.
-- lr 2.5e-5, with a cosine decay to 2.5e-6 over 35 steps.
-- Groups whose rollouts all get the same reward are replaced by new ones.
-
-Validation runs every 5 steps (8 attempts per task), and the checkpoint is the step with the best validation score:
-step 10. Rollout settings are in [`hscodecomp/agentcore_agent.yaml`](hscodecomp/agentcore_agent.yaml). Append Hydra
-`key=value` arguments to override training settings.
+The recipe (one stage from Qwen3.6-27B, one setting throughout) is in the script's header. Validation runs every 5
+steps, and the checkpoint is the step with the best validation score: step 10. Rollout settings are in
+[`hscodecomp/agentcore_agent.yaml`](hscodecomp/agentcore_agent.yaml). Append Hydra `key=value` arguments to override
+training settings.
 
 On 3 nodes of 8 H100, a step takes 16 to 24 minutes. Rollouts take about 80% of that time.
 

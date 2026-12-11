@@ -12,7 +12,7 @@ dependencies = [
     "agentcore-rl-toolkit[core]==0.2.0",
     "bedrock-agentcore>=1.0.3",
     "boto3>=1.40.55",
-    "strands-agents[openai]>=1.63.0",
+    "strands-agents[openai]>=1.66.0",
     "httpx",
     "beautifulsoup4",
     "lxml",

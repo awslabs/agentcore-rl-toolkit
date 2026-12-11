@@ -64,21 +64,26 @@ export SEARCH_GATEWAY_URL=https://GATEWAY_ID.gateway.bedrock-agentcore.REGION.am
 python test_local.py --benchmark hscodecomp --tasks tasks.jsonl --model_id us.anthropic.claude-opus-5 \
   --bedrock_fields '{"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}'
 
-# Deploy and evaluate
-uv tool install bedrock-agentcore-starter-toolkit
-agentcore configure --entrypoint apps/hscodecomp.py --name strands_search_agent_hscodecomp \
-  --requirements-file pyproject.toml --deployment-type container --protocol HTTP \
-  --disable-memory --non-interactive
-agentcore deploy --agent strands_search_agent_hscodecomp \
-  --env SEARCH_GATEWAY_URL=https://GATEWAY_ID.gateway.bedrock-agentcore.REGION.amazonaws.com/mcp
-cp config.example.toml config.toml        # set agent_arn and the model
+# Deploy with the AgentCore CLI (npm install -g @aws/agentcore), then evaluate
+agentcore create --name searchagent --skip-git
+cd searchagent
+agentcore add runtime --name hscodecomp --language python --network-mode PUBLIC \
+  --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}' \
+  --environment-variables '{"SEARCH_GATEWAY_URL":"https://GATEWAY_ID.gateway.bedrock-agentcore.REGION.amazonaws.com/mcp"}'
+agentcore deploy
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "hscodecomp") | .arn'
+cd ..
+cp config.example.toml config.toml        # set agent_arn (the ARN printed above) and the model
 python evaluate.py --tasks tasks.jsonl --repeats 4 --exp_id opus5 --max_concurrent 32
 ```
 
 The runtime's execution role needs `bedrock-agentcore:InvokeGateway` on the gateway and Bedrock model access. For
-training or a self-hosted inference server, add the VPC flags (`--vpc --subnets ... --security-groups ...`) of a
-network that reaches it. `tasks.jsonl` holds one payload per line ([data format](train/verl/README.md#data));
-`--base_url` selects an OpenAI-compatible endpoint (vLLM) instead of a Bedrock model. Records go to
+training or a self-hosted inference server, deploy into a VPC that reaches it (`--network-mode VPC --network-config
+...`). The project directory `searchagent/` stays out of the image (`.dockerignore` lists only what the image needs);
+see [Deploy an example](../../docs/site/src/content/docs/guides/installation.md#deploy-an-example) for what these
+commands create and [Remove a deployment](../../docs/site/src/content/docs/guides/installation.md#remove-a-deployment)
+for teardown. `tasks.jsonl` holds one payload per line ([data format](train/verl/README.md#data)); `--base_url`
+selects an OpenAI-compatible endpoint (vLLM) instead of a Bedrock model. Records go to
 `$TMPDIR/strands_search_agent-evaluations/<exp_id>.jsonl`. To train Qwen3.6-27B, see the
 [verl GRPO recipe](train/verl/README.md).
 
@@ -97,5 +102,6 @@ src/search_agent/hscodecomp/
   prompts/                         the system prompt and GRI rules, translated from Chinese
 evaluate.py                        evaluation on AgentCore Runtime
 test_local.py                      local run, without AgentCore Runtime
+tests/                             the tools' leakage control and withholding (python -m pytest tests)
 train/verl/hscodecomp/             rollout settings and the GRPO recipe
 ```
