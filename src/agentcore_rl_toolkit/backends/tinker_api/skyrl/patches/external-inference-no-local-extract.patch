@@ -1,0 +1,15 @@
+diff --git a/skyrl/tinker/extra/external_inference.py b/skyrl/tinker/extra/external_inference.py
+index ecb89174..59b8afdb 100644
+--- a/skyrl/tinker/extra/external_inference.py
++++ b/skyrl/tinker/extra/external_inference.py
+@@ -116,10 +116,7 @@ class ExternalInferenceClient:
+         else:
+             # LoRA sampling: extract checkpoint and reference it by name for dynamic loading
+             model_name = f"{model_id}_{checkpoint_id}"
+-            checkpoint_path = self.checkpoints_base / model_id / "sampler_weights" / f"{checkpoint_id}.tar.gz"
+-            target_dir = self.lora_base_dir / model_name
+ 
+-            await asyncio.to_thread(_extract_checkpoint_sync, checkpoint_path, target_dir)
+ 
+         payload = {
+             "model": model_name,
