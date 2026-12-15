@@ -8,9 +8,7 @@ ENV UV_SYSTEM_PYTHON=1 \
     PYTHONUNBUFFERED=1 \
     DOCKER_CONTAINER=1 \
     AWS_REGION=us-west-2 \
-    AWS_DEFAULT_REGION=us-west-2 \
-    BYPASS_TOOL_CONSENT=true \
-    STRANDS_NON_INTERACTIVE=true
+    AWS_DEFAULT_REGION=us-west-2
 
 # ---------- OfficeBench specific requirements ----------
 # System dependencies: LibreOffice (doc conversion), Tesseract (OCR), ImageMagick

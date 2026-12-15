@@ -8,11 +8,14 @@ from strands import Agent
 from strands.agent.conversation_manager import NullConversationManager
 from strands.models import BedrockModel
 from strands.models.openai import OpenAIModel
-from strands_tools import shell
+from strands.vended_tools import make_shell
 from tools import ALL_TOOLS
 from utils import load_task_from_s3, setup_testbed
 
 from agentcore_rl_toolkit import AgentCoreRuntimeApp
+
+# 900 s per command, the default of the strands_tools shell this replaces (SHELL_DEFAULT_TIMEOUT)
+shell = make_shell(default_timeout=900)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

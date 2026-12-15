@@ -72,14 +72,15 @@ def main():
     officebench_dir = os.environ.get("OFFICEBENCH_DIR", os.path.expanduser("~/OfficeBench"))
     os.environ["OFFICEBENCH_APPS_DIR"] = os.path.join(officebench_dir, "apps")
     os.environ["OFFICEBENCH_TESTBED_DIR"] = TESTBED_DIR
-    os.environ["BYPASS_TOOL_CONSENT"] = "true"
 
     from reward import OfficeBenchReward
     from strands import Agent
     from strands.agent.conversation_manager import NullConversationManager
     from strands.models import BedrockModel
-    from strands_tools import shell
+    from strands.vended_tools import make_shell
     from tools import ALL_TOOLS
+
+    shell = make_shell(default_timeout=900)  # as rl_app.py
 
     task_dir = os.path.join(officebench_dir, "tasks", args.task_id)
     config_path = os.path.join(task_dir, "subtasks", f"{args.subtask_id}.json")
