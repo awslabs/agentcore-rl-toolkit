@@ -62,8 +62,11 @@ deliberate grader tampering.
 
 ## Harness settings
 
-Each task may set `command_timeout` (default 300 seconds) and `max_steps`
-(default 64). Commands are also bounded by the remaining `agent_timeout`.
+Each task may set `command_timeout` (default 300 seconds), `max_steps`
+(default 64), and `max_format_errors` (default 3), the number of consecutive
+format errors, including responses cut off by the output token limit, that end
+the rollout with `RepeatedFormatError`. Commands are also bounded by the
+remaining `agent_timeout`.
 Setting `grade_unsubmitted` to `false` scores rollouts that end without a
 submission as `0.0` without running the verifier; by default, every rollout is
 graded.
