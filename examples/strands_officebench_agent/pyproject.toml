@@ -14,12 +14,16 @@ dependencies = [
     "openpyxl",
     "python-docx",
     "PyMuPDF",
+    # Imported by OfficeBench's pdf_read_file script; without it the agent's pdf_read_file tool fails.
+    "PyPDF2",
     "pdf2docx",
     "pytesseract",
     "icalendar",
     "Pillow",
     "pytz",
     "fire",
+    # Imported by OfficeBench's word_app scripts (word_create_new_file, word_write_to_file).
+    "pandas",
 ]
 
 [tool.setuptools]

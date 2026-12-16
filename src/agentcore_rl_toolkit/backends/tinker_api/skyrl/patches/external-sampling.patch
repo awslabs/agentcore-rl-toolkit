@@ -1,0 +1,269 @@
+diff --git a/skyrl/backends/skyrl_train/workers/megatron/megatron_worker.py b/skyrl/backends/skyrl_train/workers/megatron/megatron_worker.py
+index ba9d6fa4..84bcd7d4 100644
+--- a/skyrl/backends/skyrl_train/workers/megatron/megatron_worker.py
++++ b/skyrl/backends/skyrl_train/workers/megatron/megatron_worker.py
+@@ -1647,40 +1647,50 @@ class MegatronPolicyWorkerBase(MegatronWorker, PolicyWorkerBase):
+ 
+         with self._expandable_segments_disabled_for_sync(force=engine.skyrl_force_disable_expandable_segments):
+             await self._weight_sync_thread(engine.send_weights)
+         sent = time.perf_counter()
+ 
+         if rank == 0:
+             await inference_engine_client.load_lora_adapter(lora_name, in_memory=True)
+             logger.info(
+                 "LoRA sync (memory): adapter {!r} {} unique tensors (+{} aliased, {:.1f}x dedupe), "
+                 "exported in {:.2f}s, sent in {:.2f}s, registered on vLLM in {:.2f}s",
+                 lora_name,
+                 unique,
+                 aliased,
+                 (unique + aliased) / max(unique, 1),
+                 exported - started,
+                 sent - exported,
+                 time.perf_counter() - sent,
+             )
+         torch.distributed.barrier()
+ 
++    async def save_hf_adapter(self, export_dir: str) -> None:
++        """Write the live LoRA adapter as PEFT files to ``export_dir`` (gathers adapter tensors only).
++
++        Unlike ``save_hf_model``, which exports the full model with LoRA merged, this is the
++        artifact an external sampler merges into its own base.
++        """
++        if not self._is_lora:
++            raise ValueError("save_hf_adapter requires a LoRA policy")
++        await self._save_lora_adapters_and_sync(export_dir, None)
++
+     async def _save_lora_adapters_and_sync(
+         self, lora_sync_path, inference_engine_client, lora_name: str = SKYRL_LORA_ADAPTER_NAME
+     ):
+         """Export LoRA adapter weights via Megatron-Bridge and tell the inference engine to load them.
+ 
+         All ranks participate in the collective export (TP/PP/EP gathering is
+         handled internally by the bridge). The writer ranks (rank 0 on a shared
+         filesystem, else the first rank on each node; see
+         ``_is_lora_sync_writer_rank``) write the PEFT files, then rank 0 sends
+         the ``LoraLoadRequest`` once every node's files are in place.
+         """
+         import json
+ 
+         from megatron.bridge.models.conversion.peft_bridge import (
+             build_adapter_config_dict,
+             infer_target_modules_from_adapter_weights,
+         )
+         from safetensors.torch import save_file
+ 
+         # Every rank must participate in the bridge's collective export, but only
+@@ -1752,41 +1762,42 @@ class MegatronPolicyWorkerBase(MegatronWorker, PolicyWorkerBase):
+                 build_adapter_config_dict(
+                     self.lora_cls,
+                     target_modules=target_modules,
+                     base_model_name_or_path=base_model_name_or_path,
+                 )
+             )
+ 
+             # Atomic renames so concurrent writers (shared filesystem) and the
+             # engines' readers never observe partial files.
+             weights_path = os.path.join(lora_sync_path, "adapter_model.safetensors")
+             config_path = os.path.join(lora_sync_path, "adapter_config.json")
+             save_file(adapter_state, f"{weights_path}.tmp{rank}")
+             os.replace(f"{weights_path}.tmp{rank}", weights_path)
+             with open(f"{config_path}.tmp{rank}", "w", encoding="utf-8") as f:
+                 json.dump(adapter_config, f, ensure_ascii=False, indent=4)
+             os.replace(f"{config_path}.tmp{rank}", config_path)
+ 
+         # All nodes' files must be in place before the engines re-read them.
+         torch.distributed.barrier()
+ 
+-        if rank == 0:
++        # inference_engine_client is None for save_hf_adapter: export only, no engine to notify.
++        if rank == 0 and inference_engine_client is not None:
+             # Send LoRA disk loading request to inference engine.
+             from skyrl.backends.skyrl_train.inference_servers.remote_inference_client import (
+                 RemoteInferenceClient,
+             )
+ 
+             if isinstance(inference_engine_client, RemoteInferenceClient):
+                 await inference_engine_client.load_lora_adapter(lora_name, lora_sync_path)
+             else:
+                 lora_request = LoraLoadRequest(lora_path=lora_sync_path, lora_name=lora_name)
+                 await inference_engine_client.update_named_weights(lora_request)
+ 
+         torch.distributed.barrier()
+ 
+     async def broadcast_to_inference_engines(
+         self,
+         inference_engine_client: "InferenceEngineInterface",
+         inference_engine_cfg: "InferenceEngineConfig",
+         model_id: Optional[str] = None,
+     ):
+         if inference_engine_client is None:
+diff --git a/skyrl/backends/skyrl_train/workers/worker_dispatch.py b/skyrl/backends/skyrl_train/workers/worker_dispatch.py
+index 0813d4af..553942be 100644
+--- a/skyrl/backends/skyrl_train/workers/worker_dispatch.py
++++ b/skyrl/backends/skyrl_train/workers/worker_dispatch.py
+@@ -611,40 +611,48 @@ class WorkerDispatch:
+         deadline.ray_get(
+             self._actor_groups[model].async_run_ray_method(
+                 "pass_through",
+                 "load_checkpoint",
+                 ckpt_dir=ckpt_dir,
+                 load_optimizer_states=load_optimizer_states,
+                 load_lr_scheduler_states=load_lr_scheduler_states,
+             ),
+             "load_checkpoint",
+         )
+ 
+     def save_hf_model(self, model: str, export_dir: str, tokenizer) -> None:
+         """Save model in HuggingFace format."""
+         self._ensure_on_gpu(model, need_optimizer=False, need_model=True)
+ 
+         deadline.ray_get(
+             self._actor_groups[model].async_run_ray_method("pass_through", "save_hf_model", export_dir, tokenizer),
+             "save_hf_model",
+         )
+ 
++    def save_hf_adapter(self, model: str, export_dir: str) -> None:
++        """Save only the LoRA adapter, in PEFT format (Megatron workers)."""
++        self._ensure_on_gpu(model, need_optimizer=False, need_model=True)
++        deadline.ray_get(
++            self._actor_groups[model].async_run_ray_method("pass_through", "save_hf_adapter", export_dir),
++            "save_hf_adapter",
++        )
++
+     def init_model(self, model: str, model_path: str, num_training_steps: Optional[int] = None) -> None:
+         """Initialize model from path. Offloads others in colocation group first."""
+         # Offload others in colocation group before init
+         if self._should_manage_offload(model):
+             group = self._get_colocation_group(model)
+             for other in group:
+                 if other != model and other in self._actor_groups:
+                     state = self._gpu_state[other]
+                     if state.model_on_gpu or state.optimizer_on_gpu:
+                         self._offload_inactive_model(other)
+ 
+         kwargs = {"model_path": model_path}
+         if num_training_steps is not None:
+             kwargs["num_training_steps"] = num_training_steps
+ 
+         deadline.ray_get(self._actor_groups[model].async_init_model(**kwargs), "init_model")
+ 
+         # After init, model is on GPU
+         self._gpu_state[model].model_on_gpu = True
+         self._gpu_state[model].optimizer_on_gpu = model != "ref"  # ref has no optimizer
+diff --git a/skyrl/backends/skyrl_train_backend.py b/skyrl/backends/skyrl_train_backend.py
+index ac361284..a4ddd06f 100644
+--- a/skyrl/backends/skyrl_train_backend.py
++++ b/skyrl/backends/skyrl_train_backend.py
+@@ -1515,47 +1515,51 @@ class SkyRLTrainBackend(AbstractBackend):
+             raise RuntimeError("Training and weight synchronization are unavailable in an inference-only runtime")
+         if self._dispatch is None:
+             raise RuntimeError("Model not initialized")
+ 
+     def _staging_root(self, reference_path) -> str:
+         """Return a directory for checkpoint staging on the same filesystem as
+         ``reference_path``.
+ 
+         Tar archives are written/read in the engine process, but the actual
+         model files are produced/consumed by remote Ray worker actors that may
+         run on a different node.  Staging on local /tmp (``tempfile``'s default)
+         therefore breaks on multi-node deployments because the worker and the
+         engine do not share that path.  ``reference_path`` lives under
+         ``checkpoints_base`` (expected to be shared storage), so staging next to
+         it keeps the directory visible to both processes.
+         """
+         staging_root = os.path.dirname(os.path.abspath(reference_path))
+         os.makedirs(staging_root, exist_ok=True)
+         return staging_root
+ 
+-    def _create_tar_from_directory(self, source_dir: str, output_path: str) -> None:
+-        """Create an uncompressed tar archive from a directory."""
++    def _create_tar_from_directory(self, source_dir: str, output_path: str, gzip: bool = False) -> None:
++        """Create a tar archive (local or cloud ``output_path``) from a directory."""
++        from cloudpathlib import AnyPath
++
+         # Ensure parent directory exists
+         os.makedirs(os.path.dirname(output_path), exist_ok=True)
+ 
+         # Use uncompressed tar - gzip adds 5-10min CPU time on 6-7GB FSDP checkpoints
+-        with tarfile.open(output_path, "w") as tar:
++        # (gzip=True writes level 0, framing only, for readers that require gzip).
++        mode, options = ("w:gz", {"compresslevel": 0}) if gzip else ("w", {})
++        with AnyPath(output_path).open("wb") as f, tarfile.open(fileobj=f, mode=mode, **options) as tar:
+             tar.add(source_dir, arcname=".")
+ 
+     def save_checkpoint(self, output_path, model_id: str) -> None:
+         """Save full training checkpoint (model + optimizer + scheduler) as tar."""
+         self._validate_model_state(model_id)
+         role = self._get_role(model_id)
+ 
+         # The dispatch backloads the trainer (masters + optimizer) for the
+         # save; awake colocated engines hold most of the GPU (218GiB/GPU at
+         # gpu_memory_utilization=0.8) and the backload OOMs. Same idiom as
+         # forward/forward_backward: sleep first, the next weight sync wakes.
+         self._sleep_inference_engines()
+ 
+         # Create temp directory for checkpoint on the same (shared) filesystem
+         # as output_path so the remote worker that writes the files and the
+         # engine that tars them both see the same path.
+         with tempfile.TemporaryDirectory(dir=self._staging_root(output_path)) as temp_dir:
+             ckpt_dir = os.path.join(temp_dir, "checkpoint")
+ 
+             # Save checkpoint directory (includes optimizer state automatically)
+@@ -1589,40 +1593,57 @@ class SkyRLTrainBackend(AbstractBackend):
+                 model=role,
+                 ckpt_dir=temp_dir,
+                 load_optimizer_states=load_optimizer,
+                 load_lr_scheduler_states=load_optimizer,
+                 model_id=model_id,
+             )
+ 
+         logger.info(f"Loaded checkpoint for {model_id} from {checkpoint_path}")
+ 
+     def save_sampler_checkpoint(self, output_path, model_id: str, persist: bool = True) -> None:
+         """Sync weights to colocated inference engines and optionally save to disk.
+ 
+         The NCCL broadcast always runs so inference engines have the latest
+         policy weights.  When ``persist`` is False (the common hot-path in RL
+         loops) the expensive HuggingFace model export is skipped entirely.
+         """
+         self._validate_model_state(model_id)
+         if self._get_role(model_id) != "policy":
+             raise ValueError("save_sampler_checkpoint is only supported for policy models")
+ 
++        if self.config.runtime_role == "trainer":
++            # No local engines: always write the PEFT adapter, even when ephemeral, as the gzip
++            # tar that --external-inference-url's client unpacks. Megatron LoRA only: its
++            # save_hf_model would export the full merged model instead.
++            if self._cfg.trainer.strategy != "megatron" or self._cfg.trainer.policy.model.lora.rank <= 0:
++                raise ValueError("runtime_role='trainer' supports Megatron LoRA policies only")
++            with tempfile.TemporaryDirectory(dir=self._staging_root(output_path)) as temp_dir:
++                adapter_dir = os.path.join(temp_dir, "adapter")
++                # With multiple LoRA tenants, export this model's adapter, as the colocated sync does.
++                self._dispatch.ensure_active_adapter(
++                    "policy", model_id if self._base_lora_signature is not None else None
++                )
++                self._dispatch.save_hf_adapter(model="policy", export_dir=adapter_dir)
++                self._create_tar_from_directory(adapter_dir, output_path, gzip=True)
++            logger.info(f"Exported sampler weights for {model_id} to {output_path}")
++            return
++
+         # Lazily create inference engines on first sampling-related call
+         self._ensure_inference_engines()
+ 
+         adapter_only_sync = self._adapter_only_sync
+ 
+         # Multi-LoRA: pass model_id so the dispatch swaps the right adapter in
+         # before broadcasting and the worker registers it on vLLM under that
+         # name. None for the FFT / single-tenant path uses legacy behavior.
+         sync_id = model_id if self._base_lora_signature is not None else None
+         try:
+             asyncio.run(self._dispatch.save_weights_for_sampler(model_id=sync_id))
+         finally:
+             # Dispatch owns the sync-time sleep/wake sequence. After a sync
+             # attempt, force the next backend sleep to issue a real engine
+             # call instead of relying on stale local state.
+             self._engines_sleep_level = None
+         if sync_id is not None:
+             # The sync registered this tenant's adapter on vLLM; remember it
+             # so delete_model can unload it.
+             self._inference_adapter_ids.add(model_id)

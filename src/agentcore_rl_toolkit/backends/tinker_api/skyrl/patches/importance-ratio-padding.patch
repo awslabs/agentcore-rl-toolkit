@@ -1,0 +1,13 @@
+diff --git a/skyrl/backends/skyrl_train/utils/ppo_utils.py b/skyrl/backends/skyrl_train/utils/ppo_utils.py
+index 98f8cfbc..de4877cf 100644
+--- a/skyrl/backends/skyrl_train/utils/ppo_utils.py
++++ b/skyrl/backends/skyrl_train/utils/ppo_utils.py
+@@ -1134,7 +1134,7 @@ def importance_sampling_loss(
+     if loss_mask is not None:
+         loss = (elementwise_loss * loss_mask).sum()
+         # Track mean importance ratio for monitoring
+-        mean_ratio = (prob_ratio * loss_mask).sum() / loss_mask.sum()
++        mean_ratio = (prob_ratio * loss_mask).sum() / loss_mask.sum().clamp_min(1)
+     else:
+         loss = elementwise_loss.sum()
+         mean_ratio = prob_ratio.mean()
