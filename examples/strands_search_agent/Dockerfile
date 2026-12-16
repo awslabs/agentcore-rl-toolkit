@@ -1,5 +1,5 @@
-# The HSCodeComp agent (apps/hscodecomp.py). Build from examples/strands_search_agent after placing the ruling
-# corpus in data/hscodecomp/rulings/.
+# One image for the agents; SEARCH_AGENT_APP (a module of apps/, default hscodecomp) selects the entrypoint. Build from
+# examples/strands_search_agent; data/ holds the benchmarks' data the image needs (its README section says what).
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
 WORKDIR /app
 
@@ -20,7 +20,7 @@ RUN uv pip install . aws-opentelemetry-distro==0.22.0
 
 # The HTS tables (about 23 MB), pinned and sha256-checked
 RUN python -m search_agent.hscodecomp.download_hts /app/data/hscodecomp/hts
-COPY data/hscodecomp/rulings/ data/hscodecomp/rulings/
+COPY data/ data/
 COPY apps/ apps/
 
 RUN useradd -m -u 1000 bedrock_agentcore && \
@@ -29,4 +29,4 @@ USER bedrock_agentcore
 
 EXPOSE 8080
 
-CMD ["opentelemetry-instrument", "python", "-m", "apps.hscodecomp"]
+CMD ["sh", "-c", "exec opentelemetry-instrument python -m apps.${SEARCH_AGENT_APP:-hscodecomp}"]
