@@ -1,7 +1,7 @@
 # Strands Migration Agent
 
 This agent tackles the problem of code migration from Java 8 to Java 17 as introduced in [MigrationBench](https://github.com/amazon-science/MigrationBench).
-It builds upon the official [JavaMigrationAgent](https://github.com/amazon-science/JavaMigration/tree/main/java_migration_agent) with open source LLMs.
+It builds upon the official [JavaMigrationAgent](https://github.com/amazon-science/JavaMigration) with open source LLMs.
 This example is under active development alongside the `agentcore-rl-toolkit` library.
 
 See [Training with verl](train/verl/README.md) for GRPO training.
@@ -147,8 +147,8 @@ curl -X POST http://localhost:8080/invocations \
 ```
 
 > **Security note — `repo_uri` is a trust boundary.** Each invocation carries a `repo_uri`
-> S3 URI; the agent downloads that repo tarball, extracts it, and runs with `shell` + `editor`
-> tools against the extracted tree. The extraction uses `filter="data"` so a crafted tar
+> S3 URI; the agent downloads that repo tarball, extracts it, and runs with `shell`, `read`,
+> `write` and `edit` tools against the extracted tree. The extraction uses `filter="data"` so a crafted tar
 > cannot escape the work directory via path traversal, and `prompt` is a typed `str` (see
 > `models.py`) so a `toolUse` content block cannot bypass the model. Even so, only point this
 > agent at `repo_uri`s from a **bucket you control** — the extracted code and the prompt both

@@ -3,7 +3,7 @@ from pydantic import BaseModel
 
 class InvocationRequest(BaseModel):
     # `prompt` is typed `str` on purpose. It is consumed via `.format(...)` and passed
-    # to an agent holding shell + editor tools, so pydantic rejecting any non-string
+    # to an agent holding shell and file edit tools, so pydantic rejecting any non-string
     # value (e.g. a list of content blocks) before the agent runs is a security control,
     # not just a convenience. Do NOT relax this to `str | list` / `Any` for multi-turn:
     # accepting a `toolUse` content block here would let a caller bypass model invocation

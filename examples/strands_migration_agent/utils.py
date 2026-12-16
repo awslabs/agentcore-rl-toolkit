@@ -133,7 +133,7 @@ def load_repo_from_s3(s3_uri: str) -> str:
     # filter="data" (Python 3.9+) to reject members with absolute paths or ".."
     # traversal that would escape workdir (CVE-2007-4559). Without this, a crafted
     # tar could overwrite files on sys.path (e.g. /app) before the agent — which
-    # holds shell + editor tools — runs against the extracted tree.
+    # holds shell and file edit tools — runs against the extracted tree.
     with tarfile.open(tar_path, "r:gz") as tar:
         tar.extractall(path=workdir, filter="data")
 

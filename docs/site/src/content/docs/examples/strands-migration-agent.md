@@ -1,17 +1,17 @@
 ---
 title: Strands MigrationBench Agent
-description: An RL-trainable code-migration agent that upgrades Java 8 projects to Java 17 using shell + editor tools.
+description: An RL-trainable code-migration agent that upgrades Java 8 projects to Java 17 using shell and file read, write and edit tools.
 ---
 
 An RL-trainable code-migration agent that upgrades Java 8 projects
 to Java 17, as introduced in
 [MigrationBench](https://github.com/amazon-science/MigrationBench).
 Given a repo URI, the agent iteratively edits `pom.xml` and source
-files with `shell` + `editor` tools until `mvn clean verify` passes
+files with `shell`, `read`, `write` and `edit` tools until `mvn clean verify` passes
 on Java 17 and the test suite is preserved.
 
 Built on the official
-[JavaMigrationAgent](https://github.com/amazon-science/JavaMigration/tree/main/java_migration_agent)
+[JavaMigrationAgent](https://github.com/amazon-science/JavaMigration)
 baseline, rewired to use open-source LLMs through Strands.
 
 ## Quickstart
