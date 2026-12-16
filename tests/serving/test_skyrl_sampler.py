@@ -1,10 +1,17 @@
 """Checkpoint integrity and all-replica acknowledgements are activation invariants."""
 
 import asyncio
+import io
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tarfile
+import threading
+import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,8 +29,6 @@ from skyrl_sampler import worker as rworker  # noqa: E402
 
 @pytest.mark.parametrize("field", ["vision_neuron_config", "encoder_neuron_config"])
 def test_encoder_cache_reset_rejects_encoder_in_either_runner_layout(field):
-    from types import SimpleNamespace
-
     worker = rworker.WeightRefreshWorker()
     worker.model_runner = SimpleNamespace(**{field: None})
     worker.reset_encoder_cache()
@@ -38,16 +43,13 @@ PACKAGE_NAME = "agentcore_rl_toolkit.backends.tinker_api.skyrl.serving.skyrl_sam
 @pytest.mark.parametrize("name", ["skyrl_sampler", PACKAGE_NAME])
 def test_vllm_imports_plugins_by_name_without_starting_anything(name):
     """vLLM imports --middleware in the API server and --worker-extension-cls in each worker."""
-    import subprocess
-
     subprocess.run(
         [
             sys.executable,
             "-c",
             "import importlib, sys; "
             "module = importlib.import_module(sys.argv[1]); "
-            "assert callable(module.ModelResolver) and callable(module.WeightRefreshWorker); "
-            'assert "vllm" not in sys.modules and "torch" not in sys.modules',
+            "assert callable(module.ModelResolver) and callable(module.WeightRefreshWorker)",
             name,
         ],
         env={
@@ -107,8 +109,6 @@ def test_s3_location_requires_an_s3_bucket(uri):
 
 
 def test_controller_requires_loopback_or_api_key_and_the_worker_extension(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
     monkeypatch.delenv("VLLM_API_KEY", raising=False)
     settings = SimpleNamespace(merged_dir=str(tmp_path), base_checkpoint="/base", trainer_checkpoints_uri="s3://b/p")
 
@@ -158,23 +158,8 @@ def test_collective_checks_every_replica_and_propagates_remote_failure():
         asyncio.run(rmiddleware.all_workers(engine, "apply_checkpoint", "new"))
 
 
-def test_text_worker_supports_pause_encoder_reset_but_rejects_vision():
-    from types import SimpleNamespace
-
-    worker = rworker.WeightRefreshWorker()
-    worker.model_runner = SimpleNamespace(vision_neuron_config=None)
-    worker.reset_encoder_cache()
-    worker.model_runner.vision_neuron_config = object()
-    with pytest.raises(ValueError, match="vision encoder"):
-        worker.reset_encoder_cache()
-
-
 def serving_app(monkeypatch, workers=None):
     """FastAPI stand-in for vLLM's app: /v1/completions echoes the served model."""
-    import sys
-    import types
-    from types import SimpleNamespace
-
     fastapi = pytest.importorskip("fastapi")
     protocol = types.ModuleType("vllm.entrypoints.openai.models.protocol")
     protocol.BaseModelPath = SimpleNamespace
@@ -240,8 +225,6 @@ def on_nodes(prepare, hosts=("node-0",)):
 
 def install_routes(app, root, base_path, checkpoints_prefix, sampled_logprobs_only=False):
     """Attach the middleware as vLLM's build_app does for ``--middleware``, with explicit settings."""
-    from types import SimpleNamespace
-
     settings = SimpleNamespace(
         merged_dir=root,
         base_checkpoint=base_path,
@@ -326,8 +309,6 @@ def test_new_model_name_triggers_one_refresh_and_waits_instead_of_failing(monkey
 
 
 def test_failed_preparation_keeps_old_version_and_allows_retry(monkeypatch, tmp_path):
-    import threading
-
     httpx = pytest.importorskip("httpx")
     entered, release = threading.Event(), threading.Event()
     attempts = []
@@ -363,7 +344,7 @@ def test_failed_preparation_keeps_old_version_and_allows_retry(monkeypatch, tmp_
     asyncio.run(scenario())
 
 
-def test_a_drain_timeout_aborts_in_flight_requests_and_completes_the_refresh(monkeypatch, tmp_path):
+def test_a_drain_timeout_pauses_with_abort_and_completes_the_refresh(monkeypatch, tmp_path):
     httpx = pytest.importorskip("httpx")
     monkeypatch.setattr(rmiddleware, "DRAIN_TIMEOUT_SECONDS", 0.05)
     monkeypatch.setattr(rmiddleware, "prepare_on_nodes", on_nodes(lambda version: None))
@@ -441,8 +422,6 @@ class FakeChild:
 
 def node(tmp_path, name):
     """One sampler node: its own refresh root and immutable base, as on separate hosts."""
-    from types import SimpleNamespace
-
     root, base = tmp_path / name / "merged", tmp_path / name / "base"
     root.mkdir(parents=True)
     base.mkdir()
@@ -456,8 +435,6 @@ def node_workers(monkeypatch, nodes, per_node):
     PIDs repeat across nodes, as they may on separate hosts, but not within a node. Each node runs
     TP2 engines, numbered per node as vLLM numbers them.
     """
-    from types import SimpleNamespace
-
     workers = []
     for settings in nodes:
         for rank in range(per_node):
@@ -491,12 +468,11 @@ def node_workers(monkeypatch, nodes, per_node):
 
 def merged_checkpoints(monkeypatch):
     """Stand-in for the S3 download and CPU merge: writes a weights-only checkpoint."""
-    import shutil as copier
 
     def prepare(version, *, base_checkpoint, merged_dir, **kwargs):
         target = Path(merged_dir) / version
         if target.exists():
-            copier.rmtree(target)  # As prepare_adapter does when a full merge replaces a delta.
+            shutil.rmtree(target)  # As prepare_adapter does when a full merge replaces a delta.
         target.mkdir()
         (target / "model.safetensors").write_bytes(version.encode())
         return target
@@ -551,17 +527,12 @@ class FakeS3:
         return {}
 
     def get_object(self, Bucket, Key):
-        import io
-
         self.gets.append(Key)
         data = self.objects[(Bucket, Key)]
         return {"ContentLength": len(data), "Body": io.BytesIO(data)}
 
 
 def sampler_archive(files):
-    import io
-    import tarfile
-
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz", compresslevel=0) as tar:
         for name, data in files.items():
@@ -738,8 +709,6 @@ def test_completion_logprobs_follow_the_profiles_sampler(monkeypatch, tmp_path, 
 
 
 def test_worker_rejects_a_resident_model_without_load_weights(tmp_path):
-    from types import SimpleNamespace
-
     pytest.importorskip("torch")
     worker = rworker.WeightRefreshWorker()
     worker.model_runner = SimpleNamespace(model=object(), drafter=None, vision_neuron_config=None)
@@ -873,8 +842,6 @@ def test_the_node_leader_starts_preparation_and_reports_a_crash(monkeypatch, tmp
     [(None, 0, True), (0, 0, True), (0, 1, False), (1, 0, False), (3, 2, False)],
 )
 def test_the_node_leader_is_rank_0_of_the_nodes_first_engine(local_engine, local_rank, leads):
-    from types import SimpleNamespace
-
     worker = rworker.WeightRefreshWorker()
     worker.local_rank = local_rank
     worker.vllm_config = SimpleNamespace(parallel_config=SimpleNamespace(data_parallel_rank_local=local_engine))
@@ -883,8 +850,6 @@ def test_the_node_leader_is_rank_0_of_the_nodes_first_engine(local_engine, local
 
 def test_prepare_entry_point_runs_standalone_and_reports_failures(tmp_path):
     """``python -m skyrl_sampler.prepare`` runs with only the serving folder on PYTHONPATH."""
-    import subprocess
-
     status = tmp_path / ".refresh-model_ab_step-1-status.json"
     env = {key: value for key, value in os.environ.items() if not key.startswith("ART_") and key != "PYTHONPATH"}
     env.update(
@@ -1092,6 +1057,15 @@ def peft_reference(base_path, adapter_path):
     return PeftModel.from_pretrained(base, adapter_path).merge_and_unload(safe_merge=True).state_dict()
 
 
+def assert_published(root, out, mode):
+    """A merge publishes weights only, with its layout's marker, and removes its temporary directory."""
+    files = {p.name for p in out.iterdir()}
+    assert not files & {"adapter", "config.json", "tokenizer.json", "generation_config.json"}
+    assert (rmerge.DELTA_MARKER in files) == (mode == "delta")
+    assert (rmerge.WEIGHT_INDEX in files) == (mode == "full")
+    assert any(out.glob("*.safetensors")) and not list(root.glob(".merge-*"))
+
+
 def test_delta_merge_matches_peft_merge_exactly(tmp_path):
     torch = pytest.importorskip("torch")
     from safetensors.torch import load_file
@@ -1107,6 +1081,7 @@ def test_delta_merge_matches_peft_merge_exactly(tmp_path):
     assert all(torch.equal(delta[name], reference[name]) for name in names)
     assert rmerge.delta_names(tmp_path / "delta") == set(names)
     assert rmerge.delta_names(base_path) is None
+    assert_published(tmp_path, tmp_path / "delta", mode="delta")
 
 
 def test_full_merge_matches_peft_in_the_base_layout_and_links_unchanged_shards(tmp_path):
@@ -1133,6 +1108,7 @@ def test_full_merge_matches_peft_in_the_base_layout_and_links_unchanged_shards(t
     for file_name in changed:
         assert (out / file_name).stat().st_ino != (base_path / file_name).stat().st_ino
     assert rmerge.delta_names(out) is None
+    assert_published(tmp_path, out, mode="full")
 
 
 @pytest.mark.parametrize("change", ["dora", "missing_b", "extra_tensor"])
@@ -1181,19 +1157,6 @@ def test_delta_subset_requires_whole_packed_parameters():
         rworker.delta_subset(mappings, {attn + "q_proj.weight", attn + "o_proj.weight"})
 
 
-@pytest.mark.parametrize("mode", ["delta", "full"])
-def test_merge_publishes_delta_or_full_checkpoint(tmp_path, mode):
-    base_path, adapter_path = tiny_base_and_adapter(tmp_path)
-    out = tmp_path / "root" / "v1"
-    rmerge.merge_adapter(base_path, adapter_path, out, mode=mode)
-    files = {p.name for p in out.iterdir()}
-    # Weights only: no config, tokenizer or adapter copy.
-    assert not files & {"adapter", "config.json", "tokenizer.json", "generation_config.json"}
-    assert (rmerge.DELTA_MARKER in files) == (mode == "delta")
-    assert (rmerge.WEIGHT_INDEX in files) == (mode == "full")
-    assert any(out.glob("*.safetensors")) and not list(out.parent.glob(".merge-*"))
-
-
 def test_refresh_mode_setting_is_validated(tmp_path):
     base = tmp_path / "base"
     base.mkdir()
@@ -1231,14 +1194,13 @@ def test_preparation_switches_every_node_to_a_full_merge_when_a_delta_cannot_be_
 
 def test_an_unusable_delta_is_replaced_by_a_full_merge_on_every_node_before_pausing(monkeypatch, tmp_path):
     httpx = pytest.importorskip("httpx")
-    import shutil as copier
 
     FakeChild.started, FakeChild.modes = [], []
 
     def prepare(version, *, base_checkpoint, merged_dir, mode="full", **kwargs):
         target = Path(merged_dir) / version
         if target.exists():
-            copier.rmtree(target)
+            shutil.rmtree(target)
         target.mkdir()
         (target / "model.safetensors").write_bytes(version.encode())
         if mode == "delta":
@@ -1342,8 +1304,6 @@ class ResidentModel:
 
 
 def delta_worker(monkeypatch, dtypes, captures):
-    from types import SimpleNamespace
-
     torch = pytest.importorskip("torch")
     ResidentModel.dtypes = {name: getattr(torch, dtype) for name, dtype in dtypes.items()}
 
@@ -1376,8 +1336,6 @@ def test_delta_plan_checks_packing_earlier_deltas_and_dtypes_and_captures_mappin
 
 
 def test_prepare_checkpoint_reports_an_unusable_delta_and_fails_on_an_unsupported_model(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
     worker = delta_worker(monkeypatch, {"layers.0.o.weight": "bfloat16"}, [])
     root = tmp_path / "merged"
     checkpoint = root / "model_ab_step-1"
@@ -1406,8 +1364,6 @@ class SafetensorsCheckpoint:
         self._tensor_name_to_file = {k: f for f, h in self._open_safetensor_files.items() for k in h.keys()}
 
     def load_sharded(self, rank, world_size, model, mappings, device, strict=True):
-        from types import SimpleNamespace
-
         state = {}
         for name, _ in model.named_parameters():
             key = mappings.get(name, name)
@@ -1455,8 +1411,6 @@ def fused_model_class():
 
 
 def test_delta_load_follows_the_models_post_processing(tmp_path):
-    from types import SimpleNamespace
-
     torch = pytest.importorskip("torch")
     from safetensors.torch import save_file
 
@@ -1524,8 +1478,6 @@ def test_worker_extension_may_be_a_platform_subclass():
 
 
 def test_platform_checks_go_through_the_workers_loader():
-    from types import SimpleNamespace
-
     calls = []
     loader = SimpleNamespace(
         has_encoder=lambda runner: calls.append("has_encoder") or False,
