@@ -1,7 +1,7 @@
 # Strands Migration Agent
 
 This agent tackles the problem of code migration from Java 8 to Java 17 as introduced in [MigrationBench](https://github.com/amazon-science/MigrationBench).
-It builds upon the official [JavaMigrationAgent](https://github.com/amazon-science/JavaMigration/tree/main/java_migration_agent) with open source LLMs.
+It builds upon the official [JavaMigrationAgent](https://github.com/amazon-science/JavaMigration) with open source LLMs.
 This example is under active development alongside the `agentcore-rl-toolkit` library.
 
 See [Training with verl](train/verl/README.md) for GRPO training.

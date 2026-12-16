@@ -11,7 +11,7 @@ files with `shell`, `read`, `write` and `edit` tools until `mvn clean verify` pa
 on Java 17 and the test suite is preserved.
 
 Built on the official
-[JavaMigrationAgent](https://github.com/amazon-science/JavaMigration/tree/main/java_migration_agent)
+[JavaMigrationAgent](https://github.com/amazon-science/JavaMigration)
 baseline, rewired to use open-source LLMs through Strands.
 
 ## Quickstart
