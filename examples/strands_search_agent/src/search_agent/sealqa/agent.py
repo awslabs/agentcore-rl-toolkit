@@ -13,18 +13,19 @@ reward_fn = SealQAReward()
 
 
 def run(payload: dict) -> dict:
-    """One episode of the invocation payload -> {reward, stop, grade, judge, response, turns}."""
+    """One episode of the invocation payload -> {reward, stop, grade, judge, judge_reasks, response, turns}."""
     request = InvocationRequest(**payload)
     state = {}
     stop, response_text, turns = run_episode(request.config, request.question, make_tools(state), state)
-    verdict, judge_reply = grade(request.question, request.gold, response_text)
+    verdict, judge_reply, reasks = grade(request.question, request.gold, response_text)
     reward = reward_fn(grade=verdict)
-    logger.info("stop=%s grade=%s reward=%s", stop, verdict, reward)
+    logger.info("stop=%s grade=%s reward=%s judge_reasks=%s", stop, verdict, reward, reasks)
     return {
         "reward": reward,
         "stop": stop,
         "grade": verdict,
         "judge": judge_reply,
+        "judge_reasks": reasks,
         "response": response_text,
         "turns": turns,
     }

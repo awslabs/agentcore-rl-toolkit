@@ -15,6 +15,9 @@ from search_agent.sealqa.tools import BLOCKLIST
         "https://www.alphaxiv.org/abs/2506.01062",
         "https://huggingface.co/datasets/vtllms/sealqa",
         "https://hf.co/datasets/vtllms/sealqa",
+        "https://web.archive.org/web/2025/https://huggingface.co/datasets/vtllms/sealqa",
+        "https://r.jina.ai/https://huggingface.co/datasets/vtllms/sealqa/viewer",
+        "https://github.com/vtllms/sealqa",
     ],
 )
 def test_benchmark_sources_are_blocked(url):
@@ -54,3 +57,10 @@ def test_visit_drops_pages_with_the_canary(pages):
 def test_visit_summarizes_other_pages(pages):
     pages["https://ok.example/x"] = (200, {"content-type": "text/html"}, "<p>The answer is 42.</p>")
     assert web.visit("https://ok.example/x", "goal", BLOCKLIST) == "URL: https://ok.example/x\n\nThe answer is 42."
+
+
+def test_wikipedia_service_malformed_body_is_an_infra_error(monkeypatch):
+    monkeypatch.setattr(web, "WIKIPEDIA_SERVICE_URL", "http://wiki.local")
+    monkeypatch.setattr(web.httpx, "get", lambda url, timeout: httpx.Response(200, text="<html>busy</html>"))
+    with pytest.raises(web.InfraError):
+        web.fetch_text("https://en.wikipedia.org/wiki/Seal")
