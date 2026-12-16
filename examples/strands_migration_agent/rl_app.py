@@ -1,5 +1,4 @@
 import logging
-import os
 import time
 
 from dotenv import load_dotenv
@@ -9,13 +8,13 @@ from reward import MigrationReward
 from strands import Agent
 from strands.agent.conversation_manager import NullConversationManager
 from strands.models.openai import OpenAIModel
-from strands_tools import editor, shell
+from strands.vended_tools import edit, make_shell, read, write
 from utils import configure_codeartifact_token, load_metadata_from_s3, load_repo_from_s3, setup_repo_environment
 
 from agentcore_rl_toolkit import AgentCoreRuntimeApp
 
-os.environ.setdefault("BYPASS_TOOL_CONSENT", "true")
-os.environ.setdefault("STRANDS_NON_INTERACTIVE", "true")
+# 900 s per command, the default of the strands_tools shell this replaces (SHELL_DEFAULT_TIMEOUT)
+shell = make_shell(default_timeout=900)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -51,7 +50,7 @@ def invoke_agent(payload: dict):
     base_url = payload["_config"]["base_url"]
     model_id = payload["_config"]["model_id"]
     params = payload["_config"].get("sampling_params", {})
-    tools = [shell, editor]
+    tools = [shell, read, write, edit]
 
     request = InvocationRequest(**payload)
     # AgentCore Runtime V2 snapshots startup state; fetch an unexpired Maven token for this invocation.

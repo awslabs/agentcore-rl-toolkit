@@ -9,8 +9,7 @@ dependencies = [
     "bedrock-agentcore>=1.0.3",
     "boto3>=1.40.55",
     "python-dotenv>=1.0.0",
-    "strands-agents[openai]>=1.18.0",
-    "strands-agents-tools>=0.2.16,<0.9.0",
+    "strands-agents[openai]>=1.65.0",
     "migrationbench",
     "java-migration-agent",
 ]
@@ -25,4 +24,4 @@ override-dependencies = [
 
 [tool.uv.sources]
 migrationbench = { git = "https://github.com/amazon-science/MigrationBench.git", rev = "19acd9eb3a402d825f200eb14cf01584eaa1f6e9" }
-java-migration-agent = { git = "https://github.com/amazon-science/JavaMigration.git", rev = "1e443fb", subdirectory = "java_migration_agent" }
+java-migration-agent = { git = "https://github.com/amazon-science/JavaMigration.git", rev = "3a8f7364ace7b8798326d3760dd2a40fb0c3d244" }
