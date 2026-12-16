@@ -180,9 +180,12 @@ def fetch_text(url: str, blocked=None) -> str:
             raise InfraError(f"Wikipedia service: {type(e).__name__}") from None
         if r.status_code == 200:
             try:
-                return r.json()["text"]
+                text = r.json()["text"]
             except (ValueError, KeyError, TypeError):
-                raise InfraError("Wikipedia service returned a malformed body") from None
+                text = None
+            if not isinstance(text, str):
+                raise InfraError("Wikipedia service returned a malformed body")
+            return text
         if r.status_code != 404:  # 404: no dump of this language, so the page is fetched live
             raise InfraError(f"Wikipedia service HTTP {r.status_code}")
 

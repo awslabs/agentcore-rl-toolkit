@@ -59,8 +59,9 @@ def test_visit_summarizes_other_pages(pages):
     assert web.visit("https://ok.example/x", "goal", BLOCKLIST) == "URL: https://ok.example/x\n\nThe answer is 42."
 
 
-def test_wikipedia_service_malformed_body_is_an_infra_error(monkeypatch):
+@pytest.mark.parametrize("body", ["<html>busy</html>", '{"title": "Seal"}', '{"text": null}'])
+def test_wikipedia_service_malformed_body_is_an_infra_error(monkeypatch, body):
     monkeypatch.setattr(web, "WIKIPEDIA_SERVICE_URL", "http://wiki.local")
-    monkeypatch.setattr(web.httpx, "get", lambda url, timeout: httpx.Response(200, text="<html>busy</html>"))
+    monkeypatch.setattr(web.httpx, "get", lambda url, timeout: httpx.Response(200, text=body))
     with pytest.raises(web.InfraError):
         web.fetch_text("https://en.wikipedia.org/wiki/Seal")
