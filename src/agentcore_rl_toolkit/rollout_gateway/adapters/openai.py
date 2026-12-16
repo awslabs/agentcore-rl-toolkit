@@ -255,7 +255,7 @@ def _build_reply_parts(parsed: ParsedOutput, finish: str) -> tuple[dict[str, Any
                 "type": "function",
                 "function": {
                     "name": name,
-                    "arguments": json.dumps(args_dict, ensure_ascii=False, sort_keys=True),
+                    "arguments": json.dumps(args_dict, ensure_ascii=False),
                 },
             }
         )

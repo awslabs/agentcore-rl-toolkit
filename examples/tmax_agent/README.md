@@ -81,8 +81,13 @@ Each rollout ends with one JSON line in the harness runtime log:
 | `event` | `tmax_rollout` |
 | `task_id`, `session_id`, `source` | Task and sandbox session |
 | `reward`, `stop_reason`, `error`, `steps`, `duration_s` | Outcome |
+| `format_errors`, `final_format_errors` | The agent's format-error messages (the `<error>` line, else the first line), all and in the final run of consecutive format errors |
 | `verifier_exit_code`, `verifier_timed_out`, `verifier_stdout`, `verifier_stderr` | Verifier result |
 | `trace_id` | Trace of this rollout in `aws/spans` |
+
+`steps` counts model calls whose response parsed, while `max_steps` counts every
+model call, including format errors. A rollout that stops with `LimitsExceeded`
+therefore has `steps + len(format_errors) == max_steps`.
 
 CloudWatch Logs Insights reads these fields directly:
 
@@ -206,3 +211,7 @@ bash examples/tmax_agent/train/verl/megatron_lora_sync_grpo.sh
 
 Training parameters are in [`megatron_lora_sync_grpo.sh`](train/verl/megatron_lora_sync_grpo.sh);
 rollout settings are in [`agentcore_agent.yaml`](train/verl/agentcore_agent.yaml).
+
+[`megatron_lora_async_grpo.sh`](train/verl/megatron_lora_async_grpo.sh) trains asynchronously
+on separate trainer and rollout nodes, with DAPO group filtering. Set `TRAIN_NNODES` and
+`ROLLOUT_NNODES` instead of `NNODES`.

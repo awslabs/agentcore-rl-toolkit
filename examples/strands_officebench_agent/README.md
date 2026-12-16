@@ -62,24 +62,31 @@ s3://your-bucket/officebench/
 
 ### 2. Deploy
 
-Run from `examples/strands_officebench_agent`:
+Run from `examples/strands_officebench_agent` with the [AgentCore CLI](../../docs/site/src/content/docs/guides/installation.md#install-the-deployment-cli):
 
 ```bash
-uv tool install bedrock-agentcore-starter-toolkit
+npm install -g @aws/agentcore
 
-agentcore configure --entrypoint rl_app.py --name strands_officebench_agent \
-  --requirements-file pyproject.toml --deployment-type container --protocol HTTP \
-  --disable-memory --non-interactive
-agentcore deploy --agent strands_officebench_agent
+agentcore create --name officebench --skip-git
+cd officebench
+agentcore add runtime --name strands_officebench_agent --language python \
+  --network-mode PUBLIC \
+  --build-config '{"build":"Container","buildContextPath":"..","dockerfile":"Dockerfile"}'
+agentcore deploy
+agentcore status --json | jq -r '.resources[] | select(.resourceType == "runtime" and .name == "strands_officebench_agent") | .arn'
+cd ..   # back to the example directory
 ```
 
-For a private vLLM server, add its VPC settings to `agentcore configure`:
+For a private vLLM server, replace `--network-mode PUBLIC` with its VPC settings:
 
 ```bash
-  --vpc --subnets subnet-xxxxxxxxxxxxxxxxx --security-groups sg-xxxxxxxxxxxxxxxxx
+  --network-mode VPC \
+  --network-config '{"vpcId":"vpc-xxxxxxxxxxxxxxxxx","subnets":["subnet-xxxxxxxxxxxxxxxxx"],"securityGroups":["sg-xxxxxxxxxxxxxxxxx"]}' \
 ```
 
-Run `agentcore deploy --agent strands_officebench_agent` for subsequent deployments.
+In VPC mode the image also builds in those subnets, so they need outbound access
+for dependencies. Run `agentcore deploy` again from `officebench/` for subsequent
+deployments. The project directory `officebench/` is excluded from the image by the example's `.dockerignore`. See [Deploy an example](../../docs/site/src/content/docs/guides/installation.md#deploy-an-example) for what these commands create and [Remove a deployment](../../docs/site/src/content/docs/guides/installation.md#remove-a-deployment) for teardown.
 
 The runtime execution role needs `s3:GetObject` on the task objects uploaded in
 step 1, and Bedrock model access when evaluating with Bedrock.
@@ -89,7 +96,7 @@ Copy the config template and fill in the `agent_arn` (and any eval settings the 
 ```bash
 cp config.example.toml config.toml
 # Edit config.toml:
-#   agentcore.agent_arn = "<the arn agentcore deploy printed>"
+#   agentcore.agent_arn = "<the Runtime ARN printed by agentcore status --json>"
 #   eval.s3_input_bucket / model_id / base_url
 ```
 

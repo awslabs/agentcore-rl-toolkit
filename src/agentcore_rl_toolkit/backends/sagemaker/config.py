@@ -42,6 +42,9 @@ class Config:
     save_weights_at_end: bool = False
     # Seconds to wait on each forward_backward / optim_step / save call.
     train_op_timeout: float = 600.0
+    # Stop the run (after a save_state checkpoint) once the session's BillableTokenUsage, priced at
+    # the model's public list price, reaches this many dollars. None disables the check.
+    max_budget_usd: float | None = None
 
     # --- Dataset ---
     dataset_path: str = ""

@@ -76,3 +76,6 @@ results/
 cdk/
 terraform/
 mcp/lambda/
+
+# AgentCore CLI project for this example (see README)
+migrationbench/

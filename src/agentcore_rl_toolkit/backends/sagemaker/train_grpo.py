@@ -14,9 +14,11 @@ import time
 from datetime import datetime
 from typing import Any
 
+import boto3
 import numpy as np
 from sagemaker.train.training_session import AdamParams, ServiceClient
 
+from agentcore_rl_toolkit.backends.sagemaker.budget import StepBudgetCheck, get_prices, settled_spend
 from agentcore_rl_toolkit.backends.sagemaker.config import Config, load_config
 from agentcore_rl_toolkit.backends.sagemaker.datum import trace_record_to_datum
 from agentcore_rl_toolkit.backends.sagemaker.rollout import load_dataset, local_ip, run_one_rollout
@@ -29,6 +31,10 @@ from agentcore_rl_toolkit.runtime import AgentCoreHttpClient
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s: %(message)s")
+
+# Session usage is counted about once a minute, so the last read waits for two reads to agree.
+FINAL_READ_INTERVAL_S = 75
+FINAL_READ_MAX_WAIT_S = 300
 
 
 def _init_wandb(config: Config, run_name: str):
@@ -60,6 +66,8 @@ def compute_grpo_advantages(group_rewards: list[float], eps: float = 1e-8) -> li
 async def train(config: Config) -> None:
     if not config.dataset_path:
         raise ValueError("dataset_path is required")
+    # Resolve prices before the session exists, so a missing list price costs nothing.
+    prices = get_prices(config.base_model_arn, config.region) if config.max_budget_usd is not None else None
 
     svc = ServiceClient(
         region=config.region,
@@ -93,6 +101,7 @@ async def train(config: Config) -> None:
     gateway: ThreadedGatewayServer | None = None
     rollout_client: AgentCoreHttpClient | None = None
     wandb_run: Any = None
+    budget_check: StepBudgetCheck | None = None
     try:
         wandb_run = _init_wandb(config, tc.training_session_name)
 
@@ -129,6 +138,21 @@ async def train(config: Config) -> None:
 
         sampling_defaults = {"max_new_tokens": config.max_new_tokens, "temperature": config.temperature}
         max_context_tokens = config.max_context_tokens
+
+        if prices is not None:
+            total_steps = config.epochs * (len(dataset) // config.batch_size)
+            budget_check = StepBudgetCheck(config.max_budget_usd, prices, max(total_steps, 1))
+            sagemaker_client = boto3.client("sagemaker", region_name=config.region)
+
+        async def describe_session() -> dict:
+            return await asyncio.to_thread(
+                sagemaker_client.describe_training_session, TrainingSessionName=tc.training_session_name
+            )
+
+        async def save_checkpoint():
+            ckpt = await asyncio.to_thread(lambda: tc.save_state().result(timeout=config.train_op_timeout))
+            logger.info("Checkpoint saved: %s", ckpt.model_package_arn)
+            return ckpt
 
         async def collect_group(payload: dict) -> list[tuple[list[TraceRecord], float]]:
             results = await asyncio.gather(
@@ -175,6 +199,7 @@ async def train(config: Config) -> None:
                 wandb_run.log({"eval/accuracy": acc, "eval/n": len(scores)}, step=step)
 
         global_step = 0
+        budget_exhausted = False
 
         for epoch in range(config.epochs):
             example_queue = list(dataset)
@@ -191,9 +216,27 @@ async def train(config: Config) -> None:
                 logger.info("=== Epoch %d | Step %d [%s] ===", epoch, global_step, datetime.now().strftime("%H:%M:%S"))
                 metrics: dict[str, Any] = {"step": global_step, "epoch": epoch}
 
+                if budget_check is not None:
+                    status = budget_check.check(await describe_session(), global_step)
+                    if wandb_run:
+                        wandb_run.log(
+                            {"budget/spent_usd": status.spent_usd, "budget/projected_usd": status.projected_usd},
+                            step=global_step,
+                        )
+                    if status.exhausted:
+                        ckpt = await save_checkpoint()
+                        logger.warning(
+                            "Stopping: spent $%.4f of the $%.4f budget after %d steps; resume from %s",
+                            status.spent_usd,
+                            config.max_budget_usd,
+                            global_step,
+                            ckpt.model_package_arn,
+                        )
+                        budget_exhausted = True
+                        break
+
                 if config.save_every > 0 and global_step > 0 and global_step % config.save_every == 0:
-                    ckpt = await asyncio.to_thread(lambda: tc.save_state().result(timeout=config.train_op_timeout))
-                    logger.info("Checkpoint saved: %s", ckpt.model_package_arn)
+                    await save_checkpoint()
 
                 st = time.monotonic()
                 all_groups = list(await asyncio.gather(*[collect_group(p) for p in batch]))
@@ -242,14 +285,18 @@ async def train(config: Config) -> None:
                 if config.eval_every > 0 and global_step % config.eval_every == 0:
                     await run_eval(global_step)
 
+            if budget_exhausted:
+                break
             logger.info("Epoch %d complete (%d steps)", epoch, global_step)
+
+        if budget_exhausted:
+            return
 
         if eval_dataset and not (config.eval_every > 0 and global_step % config.eval_every == 0):
             await run_eval(global_step)
 
         logger.info("Training complete. Saving final checkpoint…")
-        final_ckpt = await asyncio.to_thread(lambda: tc.save_state().result(timeout=config.train_op_timeout))
-        logger.info("Final checkpoint: %s", final_ckpt.model_package_arn)
+        await save_checkpoint()
 
         if config.save_weights_at_end:
             w = await asyncio.to_thread(
@@ -258,6 +305,8 @@ async def train(config: Config) -> None:
             logger.info("Inference model package: %s", w.model_package_arn)
     finally:
         tc.stop()  # first: nothing may preempt stopping the billing session
+        if budget_check is not None:
+            await log_final_spend(describe_session, prices)
         if gateway is not None:
             gateway.shutdown()
         if rollout_client is not None:
@@ -266,6 +315,26 @@ async def train(config: Config) -> None:
             wandb_run.finish()
 
     logger.info("Done.")
+
+
+async def log_final_spend(describe_session, prices) -> None:
+    """Log the spend once the usage in flight at the stop has been counted, or say it is still moving."""
+    logger.info("Waiting up to %d s for the last usage to be counted", FINAL_READ_MAX_WAIT_S)
+    try:
+        spent, settled = await settled_spend(
+            describe_session, prices, interval_s=FINAL_READ_INTERVAL_S, max_wait_s=FINAL_READ_MAX_WAIT_S
+        )
+    except Exception as e:  # the session is already stopped; a failed read must not mask the run's own outcome
+        logger.warning("Could not read the final spend: %s", e)
+        return
+    if settled:
+        logger.info("Final spend: $%.4f at list price", spent)
+    else:
+        logger.info(
+            "Spend so far: $%.4f at list price; usage was still being counted after %d s, so the bill can be higher",
+            spent,
+            FINAL_READ_MAX_WAIT_S,
+        )
 
 
 def main() -> None:

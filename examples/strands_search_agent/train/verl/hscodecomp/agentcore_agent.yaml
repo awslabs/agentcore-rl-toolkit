@@ -1,0 +1,15 @@
+- name: agentcore_agent
+  _target_: agentcore_rl_toolkit.backends.verl.agent_loop.AgentCoreAgentLoop
+  rollout_session_backend:
+    backend: agentcore_rl_toolkit.rollout_session.agentcore_http_session.AgentCoreHttpSession
+    agentcore_runtime_arn: ${oc.env:AGENT_RUNTIME_ARN}
+  # Shared by all AgentLoopWorkers in this training job.
+  rollout_concurrency: ${oc.decode:${oc.env:ROLLOUT_CONCURRENCY,256}}
+  tps_limit: 8
+  # Per model call (8K); cumulative context is configured in the training script.
+  max_tokens_per_turn: ${oc.decode:${oc.env:MAX_TOKENS_PER_TURN,8192}}
+  # Up to 40 turns of thinking and tool calls.
+  max_rollout_time: 3600
+
+  history_mode: linear
+  linear_on_nonlinear: reset
