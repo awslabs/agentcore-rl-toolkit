@@ -20,6 +20,7 @@ of your production code intact.
 
 ## 📰 News
 
+- **[2026/12]** Our new [AWS Machine Learning Blog post](https://aws.amazon.com/blogs/machine-learning/optimize-biomedical-database-agents-on-agentcore-with-reinforcement-learning/) with [Phylo](https://phylo.bio/) shows how training biomedical database agents with ART improved their accuracy from **47.8% to 73.2%**.
 - **[2026/10]** Day-0 support for [Amazon SageMaker Training Sessions](https://aws.amazon.com/about-aws/whats-new/2026/10/training-session-apis-on-sagemaker-ai/): train your agents on AgentCore and SageMaker with no GPU cluster to manage — a GSM8K agent on GPT-OSS-20B goes from 3% → 83% eval accuracy. See the [setup guide](https://awslabs.github.io/agentcore-rl-toolkit/guides/sagemaker-backend-setup/).
 
 ## 🎯 Agents We've Trained
@@ -37,6 +38,12 @@ repositories, office applications, and stateful customer-service environments.
     </tr>
   </thead>
   <tbody>
+    <tr>
+      <td><strong>Biomedical database queries</strong><br/>Strands · Open Targets and GWAS Catalog</td>
+      <td><a href="https://huggingface.co/Qwen/Qwen3.6-27B">Qwen3.6-27B</a></td>
+      <td><strong>47.8% → 73.2%</strong></td>
+      <td><a href="https://aws.amazon.com/blogs/machine-learning/optimize-biomedical-database-agents-on-agentcore-with-reinforcement-learning/">AWS blog</a> · <a href="examples/strands_biomedical_db_agent/">Agent code</a></td>
+    </tr>
     <tr>
       <td rowspan="2"><strong>Java code migration</strong><br/>Strands · MigrationBench</td>
       <td><a href="https://huggingface.co/Qwen/Qwen3.8-27B">Qwen3.8-27B</a></td>
