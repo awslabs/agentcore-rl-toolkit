@@ -23,34 +23,40 @@ token losses and divides by the configured pre-expansion sequence count, so spli
 rollout into rows changes nothing. ``seq-mean-token-mean`` is also accepted, with its intended
 meaning -- every rollout one vote, the mean of the token losses across *all* its rows -- which
 verl's own ``agg_loss`` cannot give expanded rows: it averages each *row* and adds the row
-means, so a rollout split into ``k`` rows counts ``k`` times. For that mode the trainer runs
-verl with ``seq-mean-token-sum`` and divides each row's advantages by its rollout's total
-trainable tokens (the ``response_mask`` sum over the rollout's rows). verl's policy losses are
-linear in the advantage for a positive factor (both PPO clips, dual-clip and its ``A < 0``
-branch, the rollout IS weights), so each token's loss is scaled by ``1 / n_rollout`` and the
-sum-mode aggregate is ``sum over rollouts of mean token loss / N`` however the rows fall into
-micro- and mini-batches. The advantage metrics verl logs afterwards show the scaled values.
+means, so a rollout split into ``k`` rows counts ``k`` times. For that mode the trainer writes
+``1 / n`` (``n`` = the rollout's trainable tokens over all its rows, after rollout correction)
+to every row as ``rollout_token_weight`` and installs
+``backends.verl.per_rollout_token_mean.per_rollout_token_mean_loss`` on the actor workers: verl's
+``ppo_loss`` in ``seq-mean-token-sum`` with the policy, entropy and KL token losses all multiplied
+by that weight. The aggregate is ``sum over rollouts of mean token loss / N`` however the rows fall
+into micro- and mini-batches. The user's ``loss_agg_mode`` is left as configured.
 """
 
 from __future__ import annotations
 
+import dataclasses
+from functools import partial
 from typing import Any
 
 import torch
 import transfer_queue as tq
-from omegaconf import DictConfig, open_dict
+from omegaconf import DictConfig
 from tensordict import TensorDict
 from transfer_queue import KVBatchMeta
 from verl.trainer.distillation import is_distillation_enabled
 from verl.trainer.ppo.utils import need_critic
 from verl.trainer.ppo.v1 import PPOTrainerSeparateAsync
+from verl.utils.config import omega_conf_to_dataclass
 from verl.utils.metric import reduce_metrics
 from verl.utils.py_functional import rename_dict
 
+from ..per_rollout_token_mean import SUM_MODE, WEIGHT_FIELD, per_rollout_token_mean_loss
 from .base import TrainerMixinBase
 
-SUM_MODE = "seq-mean-token-sum"
 MEAN_MODE = "seq-mean-token-mean"
+# seq-mean-token-mean only: each rollout's token-mean entropy, averaged over rollouts (verl's
+# actor/entropy aggregates per row).
+ENTROPY_METRIC = "actor/entropy_rollout_token_mean"
 
 
 def _validate_config(config: DictConfig, name: str) -> None:
@@ -63,18 +69,23 @@ def _validate_config(config: DictConfig, name: str) -> None:
         raise ValueError(f"{name} does not support distillation")
     # Keep expanded rows additive: sum their token losses, but normalize by the
     # configured pre-expansion mini-batch size rather than the expanded row or
-    # token count. seq-mean-token-mean runs as sum mode with per-rollout advantage
-    # scaling (module docstring). See the variable-row batching contract in README.md.
+    # token count. seq-mean-token-mean runs as sum mode with per-rollout token weights
+    # (module docstring). See the variable-row batching contract in README.md.
     if config.actor_rollout_ref.actor.loss_agg_mode not in (SUM_MODE, MEAN_MODE):
         raise ValueError(f"{name} requires loss_agg_mode={SUM_MODE} or {MEAN_MODE}")
-    # The per-rollout scaling of seq-mean-token-mean rests on the policy loss being linear in the advantage,
-    # which holds for vanilla PPO (with dual-clip and rollout IS weights); other losses are not checked.
     if config.actor_rollout_ref.actor.loss_agg_mode == MEAN_MODE:
-        loss_mode = config.actor_rollout_ref.actor.policy_loss.get("loss_mode", "vanilla")
+        policy_loss = config.actor_rollout_ref.actor.policy_loss
+        # The weights reach a policy loss only through agg_loss in the configured mode, which is
+        # checked for vanilla PPO; other policy losses are not.
+        loss_mode = policy_loss.get("loss_mode", "vanilla")
         if loss_mode != "vanilla":
             raise ValueError(
                 f"{name}: loss_agg_mode={MEAN_MODE} requires policy_loss.loss_mode=vanilla, got {loss_mode}"
             )
+        # Score centering replaces ppo_loss with its own loss (engine_workers.py), which the
+        # installed per-rollout loss would drop.
+        if (policy_loss.get("rollout_correction", None) or {}).get("score_centering", False):
+            raise ValueError(f"{name}: loss_agg_mode={MEAN_MODE} does not support rollout_correction.score_centering")
 
 
 def rollout_of(key: str) -> str:
@@ -96,6 +107,32 @@ def per_rollout_scales(keys: list[str], tags: list[dict], response_masks: list[t
         total = 0.0 if tag.get("is_padding", False) else totals[rollout_of(key)]
         scales.append(1.0 / total if total > 0 else 1.0)
     return scales
+
+
+def rollout_token_mean(
+    keys: list[str], tags: list[dict], values: list[torch.Tensor], response_masks: list[torch.Tensor]
+) -> float | None:
+    """Each rollout's mean of ``values`` over its trainable tokens (all its rows), averaged over rollouts.
+
+    Padding rows and rollouts without a trainable token are left out; ``None`` if nothing is left.
+    """
+    sums: dict[str, float] = {}
+    counts: dict[str, float] = {}
+    for key, tag, value, mask in zip(keys, tags, values, response_masks, strict=True):
+        if tag.get("is_padding", False):
+            continue
+        rollout = rollout_of(key)
+        mask = mask.to(value.dtype)
+        sums[rollout] = sums.get(rollout, 0.0) + float((value * mask).sum())
+        counts[rollout] = counts.get(rollout, 0.0) + float(mask.sum())
+    means = [sums[rollout] / counts[rollout] for rollout in sums if counts[rollout] > 0]
+    return sum(means) / len(means) if means else None
+
+
+def sum_mode_actor_config(config: DictConfig):
+    """The actor config the workers build (``omega_conf_to_dataclass``), aggregating in sum mode."""
+    actor_config = omega_conf_to_dataclass(config.actor_rollout_ref.actor)
+    return dataclasses.replace(actor_config, loss_agg_mode=SUM_MODE)
 
 
 def _num_mini_batches(config: DictConfig, parameter_sync_step: int, name: str) -> int:
@@ -122,11 +159,8 @@ class VariableRowBatchingMixin(TrainerMixinBase):
     def __init__(self, config: DictConfig):
         name = type(self).__name__
         _validate_config(config, name)
-        # seq-mean-token-mean: verl aggregates in sum mode, the advantages carry 1 / n_rollout
+        # seq-mean-token-mean: the actor workers get a sum-mode loss with per-token weights (on_init_end)
         self._per_rollout_token_mean = config.actor_rollout_ref.actor.loss_agg_mode == MEAN_MODE
-        if self._per_rollout_token_mean:
-            with open_dict(config):
-                config.actor_rollout_ref.actor.loss_agg_mode = SUM_MODE
         super().__init__(config)
         # Every trainer but separate-async sleeps its rollout engines in ``on_sample_end``
         # for the whole training pass, so a second sample->update trigger would wait
@@ -140,8 +174,30 @@ class VariableRowBatchingMixin(TrainerMixinBase):
         # fixed row count per partition.
         return dp_size * self._num_actor_mini_batches
 
+    def on_init_end(self):
+        super().on_init_end()
+        if self._per_rollout_token_mean:
+            # The workers installed verl's ppo_loss in init_model (engine_workers.py); replace it.
+            self.actor_rollout_wg.set_loss_fn(
+                partial(per_rollout_token_mean_loss, config=sum_mode_actor_config(self.config))
+            )
+
+    def _compute_old_log_prob(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+        batch = super()._compute_old_log_prob(batch, metrics)
+        # verl records actor/entropy whenever it computes entropy here (not in bypass mode).
+        if self._per_rollout_token_mean and "actor/entropy" in metrics:
+            data = tq.kv_batch_get(
+                keys=batch.keys, partition_id=batch.partition_id, select_fields=["entropy", "response_mask"]
+            )
+            value = rollout_token_mean(
+                list(batch.keys), list(batch.tags), list(data["entropy"].unbind()), list(data["response_mask"].unbind())
+            )
+            if value is not None:
+                metrics[ENTROPY_METRIC] = value
+        return batch
+
     def _compute_advantage(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
-        """verl's advantages; for seq-mean-token-mean, each row's divided by its rollout's trainable tokens."""
+        """verl's advantages; for seq-mean-token-mean, also each row's per-rollout token weight."""
         batch = super()._compute_advantage(batch, metrics)
         if not self._per_rollout_token_mean:
             return batch
@@ -149,15 +205,16 @@ class VariableRowBatchingMixin(TrainerMixinBase):
         data = tq.kv_batch_get(
             keys=batch.keys, partition_id=batch.partition_id, select_fields=["advantages", "response_mask"]
         )
-        advantages = list(data["advantages"].unbind())
         scales = per_rollout_scales(list(batch.keys), list(batch.tags), list(data["response_mask"].unbind()))
-        scaled = torch.nested.as_nested_tensor(
-            [row * scale for row, scale in zip(advantages, scales, strict=True)], layout=torch.jagged
+        # Every row, padding included: TransferQueue hands the workers only the fields all rows have.
+        weights = torch.nested.as_nested_tensor(
+            [torch.full_like(row, scale) for row, scale in zip(data["advantages"].unbind(), scales, strict=True)],
+            layout=torch.jagged,
         )
         return tq.kv_batch_put(
             keys=batch.keys,
             partition_id=batch.partition_id,
-            fields=TensorDict({"advantages": scaled}, batch_size=len(batch)),
+            fields=TensorDict({WEIGHT_FIELD: weights}, batch_size=len(batch)),
         )
 
     def _update_actor(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
@@ -199,12 +256,9 @@ class VariableRowBatchingMixin(TrainerMixinBase):
         # AgentCore-specific update metrics.
         total_rows = len(batch.tags)
         padding_rows = sum(tag.get("is_padding", False) for tag in batch.tags)
-        # ReplayBuffer keys are {uid}_{session_id}_{trajectory_index}; multiple
-        # trajectory rows from one rollout session count once.
+        # Multiple trajectory rows from one rollout session count once.
         actual_sessions = {
-            tuple(key.rsplit("_", 2)[:2])
-            for key, tag in zip(batch.keys, batch.tags, strict=True)
-            if not tag.get("is_padding", False)
+            rollout_of(key) for key, tag in zip(batch.keys, batch.tags, strict=True) if not tag.get("is_padding", False)
         }
         # One trigger consumes train_batch_size / parameter_sync_step source prompts.
         expected_sessions = (

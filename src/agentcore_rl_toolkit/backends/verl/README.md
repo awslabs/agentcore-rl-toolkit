@@ -77,14 +77,22 @@ each step remain stable. See the
 for the derivation.
 
 `loss_agg_mode=seq-mean-token-mean` gives every rollout one vote: the mean of its
-trainable-token losses across all its rows. verl's own `agg_loss` cannot do that for
-expanded rows (it averages each row and adds the row means, so a rollout split into `k`
-rows counts `k` times), so the trainer runs verl in `seq-mean-token-sum` and divides each
-row's advantages by its rollout's trainable-token count (the `response_mask` sum over the
-rollout's rows). verl's vanilla PPO loss is linear in the advantage (both clips, dual-clip,
-rollout IS weights), which makes the two equal however rows are cut or batched; other
-`policy_loss.loss_mode` values are rejected with this mode. The `critic/advantages/*`
-metrics then show the scaled advantages.
+trainable-token losses across all its rows, for the policy, entropy (`entropy_coeff`) and
+KL (`use_kl_loss`) terms alike. verl's own `agg_loss` cannot do that for expanded rows (it
+averages each row and adds the row means, so a rollout split into `k` rows counts `k`
+times). Instead the trainer writes `1 / n` to every token of every row as
+`rollout_token_weight`, where `n` is the rollout's trainable-token count (the
+`response_mask` sum over its rows), and replaces the actor workers' loss with
+`per_rollout_token_mean_loss` (`per_rollout_token_mean.py`): verl's `ppo_loss` in
+`seq-mean-token-sum` with all three token-loss matrices multiplied by that weight. The
+configured `loss_agg_mode` stays `seq-mean-token-mean`. This mode requires
+`policy_loss.loss_mode=vanilla` and rejects `rollout_correction.score_centering`.
+
+verl's `actor/entropy` aggregates per row with the configured `loss_agg_mode`: under
+`seq-mean-token-sum` it is each row's summed entropy averaged over rows; under
+`seq-mean-token-mean` each row's token-mean entropy averaged over rows. With
+`seq-mean-token-mean` the trainer also logs `actor/entropy_rollout_token_mean`, each
+rollout's token-mean entropy over all its rows, averaged over rollouts.
 
 ## Rollouts and trajectory capture
 

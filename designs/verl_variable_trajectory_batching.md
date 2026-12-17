@@ -335,17 +335,39 @@ The other verl aggregation modes change this normalization or weighting:
 
 - `token-mean` divides by the actual token count after row expansion, so adding a branch
   also changes the weight of existing tokens;
-- `seq-mean-token-mean` first divides each row by its own token count, so branch length
-  changes its relative contribution;
+- verl's own `seq-mean-token-mean` first divides each row by its own token count, so branch
+  length changes its relative contribution (the trainer's per-rollout version is below);
 - `token-sum` omits the nominal `global_batch_size` denominator; and
 - `seq-mean-token-sum-norm` introduces an additional scale factor.
 
 This implementation changes optimizer-step scheduling, not objective weighting. It
 preserves the nominal `global_batch_size` denominator and therefore preserves the current
 additive branch-row semantics: a rollout that emits more real branch rows contributes more
-aggregate loss mass. Normalizing by actual expanded rows or first reducing rows per
-rollout/session would define a different objective and belongs in a separate design and
-change.
+aggregate loss mass. Normalizing by actual expanded rows would define a different objective
+and belongs in a separate design and change.
+
+**Per-rollout token mean.** `seq-mean-token-mean` is accepted with its intended objective,
+which verl's per-row aggregation cannot give expanded rows: every rollout contributes the
+mean of its trainable-token losses over all its rows, divided by the nominal
+`global_batch_size`. The actor still aggregates in `seq-mean-token-sum`, with every token loss
+multiplied by `1 / n`, `n` being the rollout's trainable tokens:
+
+- The trainer computes the weight in `_compute_advantage`, after rollout correction has
+  settled `response_mask`, and writes it to TransferQueue as `rollout_token_weight` on every
+  row, padding rows included: TransferQueue hands the workers only the fields every row of the
+  batch has. A worker cannot compute `n` itself, because a rollout's rows can be on different
+  DP ranks and micro-batches, and the rollout key is not a tensor field.
+- `on_init_end` replaces the actor workers' loss through `set_loss_fn`, a worker-group method,
+  with `per_rollout_token_mean_loss`: verl's `ppo_loss` with `agg_loss` weighting every
+  `seq-mean-token-sum` call for its duration. The policy, entropy and KL terms each go through
+  `agg_loss`, so all three get the weight. Scaling the advantages instead would reach only the
+  policy term and leave the entropy and KL coefficients effectively multiplied by `n`.
+- Replacing the loss rather than the worker class keeps separate-async, which installs its
+  own `DetachActorWorker`, on the same path.
+- The policy loss must be vanilla PPO, and score centering, which installs a different loss
+  function, is rejected.
+
+With `M > 1`, a rollout's rows can still land in different optimizer partitions, as above.
 
 ### 6. Fail fast outside the validated contract
 
@@ -360,8 +382,9 @@ def _validate_config(config, name) -> None:
         raise ValueError(f"{name} supports only actor-only training")
     if is_distillation_enabled(config.get("distillation")):
         raise ValueError(f"{name} does not support distillation")
-    if config.actor_rollout_ref.actor.loss_agg_mode != "seq-mean-token-sum":
-        raise ValueError(f"{name} requires loss_agg_mode=seq-mean-token-sum")
+    if config.actor_rollout_ref.actor.loss_agg_mode not in ("seq-mean-token-sum", "seq-mean-token-mean"):
+        raise ValueError(f"{name} requires loss_agg_mode=seq-mean-token-sum or seq-mean-token-mean")
+    # seq-mean-token-mean additionally requires vanilla PPO and no score centering
 ```
 
 Once the base trainer has resolved `parameter_sync_step`, `M` must also come out an
@@ -576,7 +599,8 @@ metrics.
 - The behavior is enabled by selecting one of the `agentcore_*` trainer modes through
   `VERL_USE_EXTERNAL_MODULES`; verl's built-in trainer modes are unchanged.
 - The supported contract is actor-only training with distillation disabled and
-  `loss_agg_mode=seq-mean-token-sum`, in any of verl's three v1 trainer modes.
+  `loss_agg_mode=seq-mean-token-sum` or `seq-mean-token-mean`, in any of verl's three v1
+  trainer modes.
   `parameter_sync_step` must be 1 in every mode but separate-async.
 - Layering the mixin onto the previously unvalidated async modes narrows what they accept: a
   critic, distillation, or any other `loss_agg_mode` (e.g. Dr. GRPO's
