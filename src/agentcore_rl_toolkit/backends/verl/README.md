@@ -120,6 +120,14 @@ model = OpenAIModel(
 The `"EMPTY"` fallback supports local evaluation and unauthenticated inference
 endpoints.
 
+With verl's `trainer.rollout_data_dir` set, the agent loop also writes every rollout,
+training and validation, to `<rollout_data_dir>/agent_loop/<host>-<pid>.jsonl`: verl's
+dump holds the batch after group filtering, while these lines also cover the groups
+filtering drops, rollouts that produced no trajectory, and the agent's result and
+error. Each line has verl's `step`, `uid` and `score` (`null` without a trajectory),
+the row's `task_id`, the `session_id`, the result, the error, turns, seconds, and the
+trajectory (each trace record's tokens decoded, with the number of trained tokens).
+
 ## Install
 
 From a checkout of this repo:
