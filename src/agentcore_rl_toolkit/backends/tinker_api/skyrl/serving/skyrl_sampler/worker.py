@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import socket
 import time
-from types import ModuleType
+from types import MethodType, ModuleType
 from typing import TYPE_CHECKING, Any
 
 from . import neuron
@@ -33,6 +33,15 @@ def delta_subset(sources: dict[str, list[str]], names: set[str]) -> dict[str, li
         missing = sorted(names - covered)
         raise ValueError(f"Delta tensors do not fill whole parameters: {missing[:4]}")
     return subset
+
+
+def reset_text_only_encoder_cache(worker: WeightRefreshWorker) -> None:
+    """``reset_encoder_cache`` for a platform worker that has none; see ``supply_encoder_cache_reset``.
+
+    Text-only serving has no encoder cache to invalidate. Reject an encoder rather than silently retain it.
+    """
+    if worker.loader.has_encoder(worker.model_runner):
+        raise ValueError("Persistent refresh does not support a vision encoder")
 
 
 class WeightRefreshWorker:
@@ -90,6 +99,7 @@ class WeightRefreshWorker:
         serving), and a delta this model cannot apply reports ``delta_unsupported`` so the API server
         prepares a full merge instead.
         """
+        self.supply_encoder_cache_reset()
         if self._art_preparation is None and self.leads_node():
             self._art_preparation = NodePreparation()
         status = node_status(self.settings().merged_dir, version, attempt, mode, self._art_preparation)
@@ -108,12 +118,18 @@ class WeightRefreshWorker:
         release_node(settings.merged_dir, settings.base_checkpoint, version)
         return self.acknowledgement(version)
 
-    def reset_encoder_cache(self) -> None:
-        # vLLM's pause(clear_cache=True) unconditionally calls this method.
-        # The deployed platform worker may omit it; text-only serving has no encoder
-        # cache to invalidate. Reject an encoder rather than silently retain it.
-        if self.loader.has_encoder(self.model_runner):
-            raise ValueError("Persistent refresh does not support a vision encoder")
+    def supply_encoder_cache_reset(self) -> None:
+        """Give this worker ``reset_encoder_cache`` if its platform worker class has none.
+
+        The refresh pauses with ``clear_cache=True``, which calls ``reset_encoder_cache`` on every
+        worker, and some vLLM-Neuron workers have none. This class cannot define it: vLLM refuses a
+        worker extension that defines an attribute of the worker class, and vLLM's GPU worker and
+        other vLLM-Neuron workers do define it. ``prepare_checkpoint`` calls this; every worker answers
+        it before the refresh pauses. A worker's own method is kept, and ``resident_model`` still
+        rejects an encoder through ``loader.check_serving_mode``.
+        """
+        if not hasattr(self, "reset_encoder_cache"):
+            self.reset_encoder_cache = MethodType(reset_text_only_encoder_cache, self)
 
     def resident_model(self) -> Module:
         """The served model, after checking it is a model and serving mode refresh supports."""

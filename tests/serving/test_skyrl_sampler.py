@@ -31,6 +31,7 @@ from skyrl_sampler import worker as rworker  # noqa: E402
 def test_encoder_cache_reset_rejects_encoder_in_either_runner_layout(field):
     worker = rworker.WeightRefreshWorker()
     worker.model_runner = SimpleNamespace(**{field: None})
+    worker.supply_encoder_cache_reset()
     worker.reset_encoder_cache()
     setattr(worker.model_runner, field, object())
     with pytest.raises(ValueError, match="vision encoder"):
@@ -1486,6 +1487,53 @@ def test_platform_checks_go_through_the_workers_loader():
     model = SimpleNamespace(load_weights=lambda *args: None, config=None)
     worker = PlatformRefreshWorker()
     worker.loader, worker.model_runner = loader, SimpleNamespace(model=model)  # No Neuron runner attributes.
+    worker.supply_encoder_cache_reset()
     worker.reset_encoder_cache()
     assert worker.resident_model() is model
     assert calls == ["has_encoder", "check_serving_mode"]
+
+
+def mix_in(worker_class, extension):
+    """What vLLM's ``WorkerWrapperBase.init_worker`` does with ``--worker-extension-cls``.
+
+    It refuses an extension that defines any non-dunder attribute of the worker class, then makes
+    the extension a base of the worker class.
+    """
+    conflicts = [name for name in dir(extension) if not name.startswith("__") and hasattr(worker_class, name)]
+    if conflicts:
+        raise AssertionError(f"Worker class {worker_class} already has an attribute {conflicts[0]}")
+    worker_class.__bases__ = (*worker_class.__bases__, extension)
+    return worker_class
+
+
+@pytest.mark.parametrize("extension", [rworker.WeightRefreshWorker, PlatformRefreshWorker])
+@pytest.mark.parametrize("own_reset", [True, False])
+def test_extension_mixes_into_workers_with_or_without_their_own_encoder_cache_reset(extension, own_reset):
+    """vLLM's GPU worker defines reset_encoder_cache, as do vLLM-Neuron workers newer than 0.29's."""
+    calls = []
+
+    class WorkerBase:  # vLLM's WorkerBase; a base other than object, as for every vLLM worker
+        pass
+
+    namespace = {"reset_encoder_cache": lambda self: calls.append("own")} if own_reset else {}
+    worker_class = mix_in(type("PlatformWorker", (WorkerBase,), namespace), extension)
+    worker = worker_class()
+    worker.model_runner = SimpleNamespace()
+    worker.supply_encoder_cache_reset()
+    worker.reset_encoder_cache()
+    assert calls == (["own"] if own_reset else [])
+    # A worker without its own method gets this worker's, for itself only.
+    assert ("reset_encoder_cache" in vars(worker)) is not own_reset
+    assert ("reset_encoder_cache" in vars(worker_class)) is own_reset
+
+
+def test_preparation_supplies_the_encoder_cache_reset_before_the_refresh_pauses(monkeypatch, tmp_path):
+    """The refresh pauses with clear_cache=True only after every worker answered prepare_checkpoint."""
+    monkeypatch.setattr(rworker, "node_status", lambda *args: {"state": "preparing"})
+    worker = rworker.WeightRefreshWorker()
+    worker.rank, worker.local_rank, worker.model_runner = 0, 1, SimpleNamespace()
+    worker._art_settings = SimpleNamespace(merged_dir=str(tmp_path))
+    worker.vllm_config = SimpleNamespace(parallel_config=SimpleNamespace(data_parallel_rank_local=0))
+    assert not hasattr(worker, "reset_encoder_cache")
+    assert worker.prepare_checkpoint("model_ab_step-1", "1" * 32)["state"] == "preparing"
+    worker.reset_encoder_cache()
