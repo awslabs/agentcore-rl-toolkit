@@ -64,7 +64,7 @@ reduces to `train_batch_size / ppo_mini_batch_size` for `agentcore_sync` and
 `train_batch_size == parameter_sync_step * ppo_mini_batch_size`.
 
 Every `agentcore_*` mode requires v1 actor-only training with distillation
-disabled and `loss_agg_mode=seq-mean-token-sum`; the colocated modes additionally
+disabled and `loss_agg_mode=seq-mean-token-sum` or `seq-mean-token-mean` (below); the colocated modes additionally
 require `parameter_sync_step=1`, since they sleep their rollout engines for the
 whole training pass and a second trigger would wait forever. Unsupported
 configurations fail at startup. The loss mode ensures that expanded rows add
@@ -75,6 +75,24 @@ optimizer steps, although the configured step count and additive weighting withi
 each step remain stable. See the
 [variable-row batching design](../../../../designs/verl_variable_trajectory_batching.md)
 for the derivation.
+
+`loss_agg_mode=seq-mean-token-mean` gives every rollout one vote: the mean of its
+trainable-token losses across all its rows, for the policy, entropy (`entropy_coeff`) and
+KL (`use_kl_loss`) terms alike. verl's own `agg_loss` cannot do that for expanded rows (it
+averages each row and adds the row means, so a rollout split into `k` rows counts `k`
+times). Instead the trainer writes `1 / n` to every token of every row as
+`rollout_token_weight`, where `n` is the rollout's trainable-token count (the
+`response_mask` sum over its rows), and replaces the actor workers' loss with
+`per_rollout_token_mean_loss` (`per_rollout_token_mean.py`): verl's `ppo_loss` in
+`seq-mean-token-sum` with all three token-loss matrices multiplied by that weight. The
+configured `loss_agg_mode` stays `seq-mean-token-mean`. This mode requires
+`policy_loss.loss_mode=vanilla` and rejects `rollout_correction.score_centering`.
+
+verl's `actor/entropy` aggregates per row with the configured `loss_agg_mode`: under
+`seq-mean-token-sum` it is each row's summed entropy averaged over rows; under
+`seq-mean-token-mean` each row's token-mean entropy averaged over rows. With
+`seq-mean-token-mean` the trainer also logs `actor/entropy_rollout_token_mean`, each
+rollout's token-mean entropy over all its rows, averaged over rollouts.
 
 ## Rollouts and trajectory capture
 
