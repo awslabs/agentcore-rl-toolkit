@@ -4,6 +4,7 @@ paths. The loop is constructed through verl's own ``AgentLoopBase`` against a li
 faked."""
 
 import asyncio
+import json
 import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -421,3 +422,42 @@ async def test_reward_extra_info_keys_are_stable_across_loop_instances():
         "agent_reward": 0.0,
     }
     assert set(successful) == set(failed)
+
+
+def _recording_loop(tmp_path):
+    return _make_loop(trainer_config=make_trainer_config(rollout_data_dir=str(tmp_path)))
+
+
+def _records(tmp_path) -> list[dict]:
+    [path] = list((tmp_path / "agent_loop").iterdir())
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+async def test_no_rollout_records_without_rollout_data_dir(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    loop = _make_loop()
+    _wire_result(loop, {"reward": 1.0})
+    await loop.run({}, payload={"prompt": "hi"}, uid="u1")
+    assert loop._record_path is None and not list(tmp_path.iterdir())
+
+
+async def test_rollout_record_written_per_rollout(tmp_path):
+    loop = _recording_loop(tmp_path)
+    _wire_result(loop, {"reward": 0.75, "stop": "completed", "response": "x" * 2000}, drive_turns=2)
+    await loop.run({}, payload={"question": "2+2?", "gold": "4"}, uid="u1", task_id="t1", global_steps=3)
+    [record] = _records(tmp_path)
+    assert record["step"] == 3 and record["uid"] == "u1" and record["task_id"] == "t1"
+    assert record["score"] == 0.75 and record["error"] is None and record["num_turns"] == 2
+    assert "payload" not in record  # the dataset row's, found by task_id
+    assert record["result"] == {"reward": 0.75, "stop": "completed", "response": "x" * 2000}
+    [t] = record["trajectories"]
+    assert t["text"] == "hello world" and t["trained_tokens"] == 4  # two turns of two generated tokens
+
+
+async def test_rollout_record_written_for_rollout_without_trace(tmp_path):
+    loop = _recording_loop(tmp_path)
+    loop.test_client.invoke = AsyncMock(side_effect=RuntimeError("throttled"))
+    with pytest.raises(RuntimeError, match="throttled"):
+        await loop.run({}, payload={"prompt": "hi"}, uid="u1")
+    [record] = _records(tmp_path)
+    assert record["score"] is None and "throttled" in record["error"] and record["trajectories"] == []
