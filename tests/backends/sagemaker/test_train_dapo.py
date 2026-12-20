@@ -8,7 +8,9 @@ teardown are the real code.
 import asyncio
 import logging
 import re
+import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -293,6 +295,45 @@ def test_train_happy_path(harness):
     }
     assert tc.calls[-3:] == ["rebind", "save_state", "stop"]
     assert harness.server.closed and harness.client.closed
+
+
+def test_train_skips_wandb_without_project(harness, monkeypatch):
+    wandb = Mock()
+    monkeypatch.setitem(sys.modules, "wandb", wandb)
+    harness.train = prompts(MIXED, MIXED)
+    run(make_config())
+    wandb.init.assert_not_called()
+
+
+def test_train_logs_wandb_metrics_by_step(harness, monkeypatch):
+    wandb = Mock()
+    monkeypatch.setitem(sys.modules, "wandb", wandb)
+    harness.train = prompts(MIXED, MIXED, MIXED, MIXED)
+    run(make_config(wandb_project="experiment"))
+
+    wandb.init.assert_called_once()
+    assert wandb.init.call_args.kwargs["project"] == "experiment"
+    assert wandb.init.call_args.kwargs["name"] == harness.tc.training_session_name
+    tracker = wandb.init.return_value
+    assert [call.kwargs["step"] for call in tracker.log.call_args_list] == [0, 1]
+    for call in tracker.log.call_args_list:
+        assert call.args[0]["sampler/mean_reward"] == 0.5
+        assert call.args[0]["train/loss"] == 0.1
+    tracker.finish.assert_called_once_with()
+
+
+def test_train_mlflow_marks_failed_rollout_and_stops_session(harness, monkeypatch):
+    tracking = Mock()
+    monkeypatch.setitem(sys.modules, "mlflow.tracking", tracking)
+    client = tracking.MlflowClient.return_value
+    client.create_run.return_value.info.run_id = "run"
+    harness.train = prompts(MIXED, MIXED)
+    harness.fail_on_call = 0
+    harness.fail_on_call_error = RuntimeError("rollout failed")
+    with pytest.raises(RuntimeError, match="rollout failed"):
+        run(make_config(metrics_backend="mlflow"))
+    assert harness.tc.calls[-1] == "stop"
+    client.set_terminated.assert_called_once_with("run", status="FAILED")
 
 
 def test_train_passes_configured_clip_bounds(harness):
