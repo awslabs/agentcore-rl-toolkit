@@ -26,8 +26,8 @@ ART ships one: vLLM-Neuron for AWS Trainium, with an example profile for Qwen3.6
    through **SkyRL's Tinker API** on the GPU host, which trains LoRA with Megatron.
 3. SkyRL forwards each sample to the **sampling server** as `/v1/completions` with
    `model=<model_id>_<ckpt>`, over a private network with a shared API key.
-4. After each optimizer step, SkyRL exports the **LoRA adapter to S3** (10.5 MB in the
-   Qwen3.6-27B example).
+4. After each optimizer step, SkyRL exports the **LoRA adapter to S3** (about 110 MB for
+   Qwen3.8-27B with rank 8 on all linear layers).
 5. The next sample names the new checkpoint. The sampling server downloads it, merges it
    into its immutable base on CPU and refreshes its resident weights before replying;
    in the vLLM-Neuron server, compiled graphs and workers stay in place, and by default only
@@ -41,7 +41,7 @@ HTTP 409 rather than newer weights.
 
 | Host | Runs | Code |
 |---|---|---|
-| AgentCore Runtime | The agent, e.g. OfficeBench's `rl_app.py` | [`examples/strands_officebench_agent`](https://github.com/awslabs/agentcore-rl-toolkit/tree/main/examples/strands_officebench_agent) |
+| AgentCore Runtime | The agent, e.g. AppWorld's `rl_app.py` | [`examples/strands_appworld_agent`](https://github.com/awslabs/agentcore-rl-toolkit/tree/main/examples/strands_appworld_agent) |
 | ART client (CPU) | `tinker_api.train` and the rollout gateway | [`backends/tinker_api`](https://github.com/awslabs/agentcore-rl-toolkit/tree/main/src/agentcore_rl_toolkit/backends/tinker_api) |
 | GPU host | Patched SkyRL, `--runtime-role trainer` with `--external-inference-url` | [`skyrl/serve.sh`](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serve.sh), [`skyrl/patches/`](https://github.com/awslabs/agentcore-rl-toolkit/tree/main/src/agentcore_rl_toolkit/backends/tinker_api/skyrl/patches) |
 | Sampling host (example: `trn2.48xlarge`) | A sampling server; the vLLM-Neuron one is stock `vllm serve` with ART's middleware and worker extension | [`skyrl/serving/vllm_neuron`](https://github.com/awslabs/agentcore-rl-toolkit/tree/main/src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/vllm_neuron) |
@@ -57,45 +57,24 @@ HTTP 409 rather than newer weights.
 | Run ART's training loop with `tinker>=0.25.0,<0.28.0` | Client host | [Tinker API training guide](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/src/agentcore_rl_toolkit/backends/tinker_api/README.md) |
 
 For a complete run, follow the
-[OfficeBench hybrid training example](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/examples/trn_gpu_hybrid_training/README.md).
+[AppWorld hybrid training example](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/examples/trn_gpu_hybrid_training/README.md).
 
-## Example runs
+## Example run
 
-Validated configurations, for reference: OfficeBench training of Qwen3.6-27B with SkyRL
-Megatron LoRA (TP4, LoRA on `linear_qkv` and `linear_proj`) on 8×A100 and vLLM-Neuron on
-`trn2.48xlarge` (TP8 × DP8 per node, 64K context, async scheduling with in-graph NKI
-sampling). Timings depend on the model size and hardware.
+The [AppWorld hybrid training example](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/examples/trn_gpu_hybrid_training/README.md)
+lists the full configuration, the held-out evaluation and what its sampler used beyond this
+repository. In short: Qwen3.8-27B with SkyRL Megatron LoRA (rank 8 on all linear layers, TP4)
+on one `p5.48xlarge` (8 × H100), and vLLM-Neuron on one `trn2.48xlarge` (TP8 × DP8, 16
+sequences per replica, 64K context, bf16 KV cache). It ran 20 steps of 18 AppWorld tasks × 16
+rollouts, four epochs of the 90 `train` tasks. A GPU-only run, identical except for a second
+`p5.48xlarge` sampling with stock vLLM (TP2 × DP4), is the comparison.
 
-| Measurement | One node (8 replicas) | Two nodes (16 replicas) |
+| Measurement | Trn2 sampler | GPU sampler |
 |---|---|---|
-| Checkpoint refresh on the sampler (delta: download, CPU merge, worker stage and apply) | About 18 s | About 18 s; each node prepares its own copy |
-| Sampler export per update | About 6 s, 10.5 MB | Same |
-| Rollout vs training logprob difference, generated tokens | About 0.005 | About 0.005 |
-| Four steps of 8 tasks × 8 rollouts | 1,572 s | 1,374 s |
+| Held-out task success, step 20 (`test_normal` and `test_challenge`, 585 tasks; base model 55.0%) | 66.2% | 66.5% |
+| Dev task success, step 0 → step 20 (57 tasks) | 77.2% → 84.2% | 71.9% → 86.0% |
+| Rollout vs training logprob difference, generated tokens | 0.0053 | 0.0053 |
+| Wall time, 20 steps | 4.40 h | 4.44 h |
 
-`ART_WEIGHT_REFRESH_MODE=full` merges and reloads the whole checkpoint instead, which took
-100–110 s per refresh. A second node shortens rollouts only as far as the longest rollout
-in each step allows.
-
-## Example: a full training pass with held-out evaluation
-
-One pass over OfficeBench on one sampling node, as a reference for what to expect.
-
-**Setup.** OfficeBench's 300 tasks were split by task directory, so subtasks that share a
-testbed stay together: 20% of the 167 directories, stratified by the number of apps a task
-uses (seed 42), gave **61 held-out tasks**, and the remaining **239 tasks** were used for
-training. The run took 29 steps of 8 tasks × 8 rollouts (`batch_size` 8, `group_size` 8) with
-LoRA rank 8, learning rate 1e-5, `rollout_timeout` 420 s and `loss_weights` enabled. Held-out
-tasks ran once each at temperature 0.6 before training, every 5 steps and after the last step
-(`evaluation_dataset`, `evaluation_interval: 5`).
-
-| Held-out evaluation after step | 0 | 5 | 10 | 15 | 20 | 25 | 29 |
-|---|---|---|---|---|---|---|---|
-| Mean reward (61 tasks) | 0.672 | 0.689 | 0.672 | 0.721 | 0.656 | 0.705 | 0.721 |
-
-| Measurement | Result |
-|---|---|
-| Duration | 4.0 hours, with full-checkpoint refreshes; evaluations of about 7 minutes |
-| Optimizer updates | 27 of 29 steps; a step without any group with differing rewards makes no update |
-| Failed episodes | 9%: timeouts, the model's token limit, or conversations exceeding the context |
-| Rollout vs training logprob difference, generated tokens | About 0.005 |
+Held-out success is the mean of five greedy runs on one H100 eval engine. Timings depend on the
+model size, hardware and sampler build.
