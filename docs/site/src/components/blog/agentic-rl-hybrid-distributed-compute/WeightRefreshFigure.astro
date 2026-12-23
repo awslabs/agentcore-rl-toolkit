@@ -1,0 +1,113 @@
+---
+// How the Trainium rollout engine activates a new LoRA version (section 3.2): a step-through diagram.
+// The markup is static; figures.js adds the controls, draws the charts and handles clicks and hovers.
+import './figures.css';
+---
+
+<div class="hybrid-rl-fig not-content">
+<div class="fig-dynamic" id="fig-refresh">
+<svg xmlns="http://www.w3.org/2000/svg" class="illo" viewBox="0 0 1200 600" width="1200" height="600" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" role="img" aria-label="How the Trainium rollout engine activates a new LoRA version. A request names the new version, which starts one refresh. While the old version keeps serving, each node's leader downloads the adapter from S3 and merges it into the node's immutable base on CPU, and every worker checks that it can apply the result. Then requests pause: in-flight requests drain and caches are cleared, every worker stages its shard and copies the merged weights into its resident device tensors, and serving resumes on the new version.">
+<title>How the Trainium rollout engine activates a new LoRA version</title>
+<defs><pattern id="wr-hatch" width="5.5" height="5.5" patternUnits="userSpaceOnUse" patternTransform="rotate(38)"><line x1="0" y1="0" x2="0" y2="5.5" stroke="#141414" stroke-width="0.75"/></pattern><marker id="wr-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#141414"/></marker><marker id="wr-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3c70e4"/></marker></defs>
+<rect width="1200" height="600" fill="#ececec"/>
+<text x="40" y="30" font-size="13.5" fill="#141414" font-weight="600" letter-spacing="1.5">ONE WEIGHT REFRESH</text>
+<line x1="40" y1="42" x2="1160" y2="42" stroke="#141414" stroke-width="1.6"/>
+<text x="40" y="62" font-size="12.5" fill="#141414" fill-opacity="0.75">every node prepares while the old version serves; requests wait only during the pause</text>
+<g data-id="t-serve1"><rect x="40" y="84" width="660" height="26" fill="url(#wr-hatch)" stroke="#141414" stroke-width="1.2"/><rect x="300" y="89" width="140" height="16" fill="#ececec"/><text x="370" y="101" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">serving v1</text></g>
+<g data-id="t-pause"><rect x="700" y="84" width="180" height="26" fill="#3c70e4" stroke="#141414" stroke-width="1.2"/><text x="790" y="101" font-size="12" fill="#fff" text-anchor="middle" font-weight="600">paused</text></g>
+<g data-id="t-serve2"><rect x="880" y="84" width="280" height="26" fill="url(#wr-hatch)" stroke="#141414" stroke-width="1.2"/><rect x="960" y="89" width="120" height="16" fill="#ececec"/><text x="1020" y="101" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">serving v2</text></g>
+<path d="M40,118 L40,124 L700,124 L700,118" fill="none" stroke="#141414" stroke-width="1"/>
+<text x="370" y="142" font-size="11.5" fill="#141414" text-anchor="middle" fill-opacity="0.78">steps 1–4</text>
+<path d="M700,118 L700,124 L880,124 L880,118" fill="none" stroke="#3c70e4" stroke-width="1.2"/>
+<text x="790" y="142" font-size="11.5" fill="#3c70e4" text-anchor="middle">steps 5–7</text>
+<text x="1020" y="142" font-size="11.5" fill="#141414" text-anchor="middle" fill-opacity="0.78">step 8</text>
+
+<text x="40" y="186" font-size="13.5" fill="#141414" font-weight="600" letter-spacing="1.5">IN THE BACKGROUND</text>
+<line x1="40" y1="198" x2="560" y2="198" stroke="#141414" stroke-width="1.6"/>
+<text x="40" y="218" font-size="12.5" fill="#141414" fill-opacity="0.75">the old version keeps serving</text>
+<g data-id="r1" data-info="refresh-start"><rect x="80" y="244" width="390" height="54" fill="url(#wr-hatch)" opacity="0.5"/><rect class="box" x="76" y="240" width="390" height="54" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="90" y="262" font-size="13" fill="#141414" font-weight="600">a request names a new version</text><text x="90" y="280" font-size="11.5" fill="#141414" fill-opacity="0.78">model=&lt;model_id&gt;_&lt;ckpt&gt;; one refresh starts</text><g class="goto" data-goto="1"><circle cx="56" cy="267" r="10" fill="#3c70e4"/><text x="56" y="271" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">1</text></g></g>
+<path class="edge" d="M271,294 L271,310" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#wr-a)"/>
+<g data-id="r2" data-info="refresh-prepare"><rect x="80" y="316" width="390" height="54" fill="url(#wr-hatch)" opacity="0.5"/><rect class="box" x="76" y="312" width="390" height="54" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="90" y="334" font-size="13" fill="#141414" font-weight="600">each node's leader downloads it</text><text x="90" y="352" font-size="11.5" fill="#141414" fill-opacity="0.78">SkyRL's adapter archive, once per node</text><g class="goto" data-goto="2"><circle cx="56" cy="339" r="10" fill="#3c70e4"/><text x="56" y="343" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">2</text></g></g>
+<path class="edge" d="M271,366 L271,382" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#wr-a)"/>
+<g data-id="r3" data-info="refresh-prepare"><rect x="80" y="388" width="390" height="54" fill="url(#wr-hatch)" opacity="0.5"/><rect class="box" x="76" y="384" width="390" height="54" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="90" y="406" font-size="13" fill="#141414" font-weight="600">merge into the immutable base, on CPU</text><text x="90" y="424" font-size="11.5" fill="#141414" fill-opacity="0.78">only the tensors the adapter changes</text><g class="goto" data-goto="3"><circle cx="56" cy="411" r="10" fill="#3c70e4"/><text x="56" y="415" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">3</text></g></g>
+<path class="edge" d="M271,438 L271,454" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#wr-a)"/>
+<g data-id="r4" data-info="refresh-check"><rect x="80" y="460" width="390" height="54" fill="url(#wr-hatch)" opacity="0.5"/><rect class="box" x="76" y="456" width="390" height="54" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="90" y="478" font-size="13" fill="#141414" font-weight="600">every worker checks it can apply it</text><text x="90" y="496" font-size="11.5" fill="#141414" fill-opacity="0.78">if not, every node prepares a full merge</text><g class="goto" data-goto="4"><circle cx="56" cy="483" r="10" fill="#3c70e4"/><text x="56" y="487" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">4</text></g></g>
+<g data-id="store" data-info="refresh-export"><g><path class="box" d="M492,309 L492,355 A32,9 0 0 0 556,355 L556,309" fill="url(#wr-hatch)" stroke="#141414" stroke-width="1.2"/><path d="M492,332 A32,9 0 0 0 556,332" fill="none" stroke="#141414" stroke-width="0.9"/><ellipse class="box" cx="524" cy="309" rx="32" ry="9" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="524" y="313" font-size="12" fill="#141414" text-anchor="middle" font-weight="700">S3</text></g><path class="edge" d="M490,339 L470,339" fill="none" stroke="#3c70e4" stroke-width="1.3" stroke-dasharray="4 4" marker-end="url(#wr-b)"/><text x="524" y="384" font-size="10.5" fill="#141414" text-anchor="middle" fill-opacity="0.78">from the</text><text x="524" y="398" font-size="10.5" fill="#141414" text-anchor="middle" fill-opacity="0.78">trainer</text></g>
+<text x="76" y="566" font-size="11.5" fill="#141414" fill-opacity="0.78">a failure before step 7 leaves the old version serving</text>
+
+<text x="640" y="186" font-size="13.5" fill="#141414" font-weight="600" letter-spacing="1.5">THE PAUSE</text>
+<line x1="640" y1="198" x2="1160" y2="198" stroke="#141414" stroke-width="1.6"/>
+<text x="640" y="218" font-size="12.5" fill="#141414" fill-opacity="0.75">the only time requests wait</text>
+<g data-id="r5" data-info="refresh-drain"><rect x="680" y="244" width="484" height="54" fill="url(#wr-hatch)" opacity="0.5"/><rect class="box" x="676" y="240" width="484" height="54" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="690" y="262" font-size="13" fill="#141414" font-weight="600">drain in-flight requests, then pause</text><text x="690" y="280" font-size="11.5" fill="#141414" fill-opacity="0.78">and clear the caches built with the old weights</text><g class="goto" data-goto="5"><circle cx="656" cy="267" r="10" fill="#3c70e4"/><text x="656" y="271" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">5</text></g></g>
+<path class="edge" d="M918,294 L918,310" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#wr-a)"/>
+<g data-id="r6" data-info="refresh-stage"><rect x="680" y="316" width="484" height="54" fill="url(#wr-hatch)" opacity="0.5"/><rect class="box" x="676" y="312" width="484" height="54" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="690" y="334" font-size="13" fill="#141414" font-weight="600">every worker stages its shard</text><text x="690" y="352" font-size="11.5" fill="#141414" fill-opacity="0.78">loads and checks its share of the merge on CPU</text><g class="goto" data-goto="6"><circle cx="656" cy="339" r="10" fill="#3c70e4"/><text x="656" y="343" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">6</text></g></g>
+<path class="edge" d="M918,366 L918,382" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#wr-a)"/>
+<g data-id="r7" data-info="refresh-copy"><rect x="680" y="388" width="484" height="72" fill="url(#wr-hatch)" opacity="0.5"/><rect class="box" x="676" y="384" width="484" height="72" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="690" y="406" font-size="13" fill="#141414" font-weight="600">every worker copies the weights in place</text><text x="690" y="424" font-size="11.5" fill="#141414" fill-opacity="0.78">into its resident device tensors, then</text><text x="690" y="442" font-size="11.5" fill="#141414" fill-opacity="0.78">reads them back; compiled graphs kept</text><g class="goto" data-goto="7"><circle cx="656" cy="420" r="10" fill="#3c70e4"/><text x="656" y="424" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">7</text></g></g>
+<path class="edge" d="M918,456 L918,472" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#wr-a)"/>
+<g data-id="r8" data-info="refresh-resume"><rect x="680" y="478" width="484" height="54" fill="url(#wr-hatch)" opacity="0.5"/><rect class="box" x="676" y="474" width="484" height="54" fill="#dde3f8" stroke="#3c70e4" stroke-width="1.2"/><text x="690" y="496" font-size="13" fill="#3c70e4" font-weight="600">resume on the new version</text><text x="690" y="514" font-size="11.5" fill="#141414" fill-opacity="0.78">the old version now gets HTTP 409</text><g class="goto" data-goto="8"><circle cx="656" cy="501" r="10" fill="#3c70e4"/><text x="656" y="505" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">8</text></g></g>
+<g data-id="e-ready"><path class="edge" d="M466,483 L606,483 L606,267 L643,267" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#wr-a)"/></g>
+<text x="598" y="440" font-size="11" fill="#141414" text-anchor="end" fill-opacity="0.78">all</text>
+<text x="598" y="454" font-size="11" fill="#141414" text-anchor="end" fill-opacity="0.78">nodes</text>
+<text x="598" y="468" font-size="11" fill="#141414" text-anchor="end" fill-opacity="0.78">ready</text>
+<text x="676" y="566" font-size="11.5" fill="#141414" fill-opacity="0.78">every worker on every node acknowledges</text>
+<text x="676" y="582" font-size="11.5" fill="#141414" fill-opacity="0.78">before serving resumes</text>
+</svg>
+
+<script type="application/json" class="fig-data">
+{
+  "hint": "Press Play or pick a step to follow one refresh. Click a box for details.",
+  "steps": [
+    {"title": "A request names a new version",
+     "text": "The next sample asks for model=<model_id>_<ckpt>. The middleware starts one refresh; this request and later ones for the same version wait for it. The old version keeps serving everything else.",
+     "active": ["r1", "t-serve1"]},
+    {"title": "Each node's leader downloads the adapter",
+     "text": "One worker per node starts a separate process that fetches the LoRA adapter archive SkyRL exported to S3. Only the adapter crosses the network; the base weights are already on the node.",
+     "active": ["r2", "store", "t-serve1"]},
+    {"title": "Merge into the immutable base, on CPU",
+     "text": "The adapter is merged into that node's copy of the base checkpoint, never into an earlier merged version. By default only the tensors the adapter changes are written.",
+     "active": ["r3", "t-serve1"]},
+    {"title": "Every worker checks that it can apply it",
+     "text": "Each worker checks the merged tensors against the model it holds. If any worker cannot apply the partial update, every node prepares a full merge instead. Nothing is blocked yet.",
+     "active": ["r4", "t-serve1"]},
+    {"title": "Drain, pause and clear caches",
+     "text": "Once every node is ready, the API server lets in-flight requests finish (aborting any still running after a timeout), pauses generation and clears the caches computed with the old weights.",
+     "active": ["e-ready", "r5", "t-pause"]},
+    {"title": "Every worker stages its shard",
+     "text": "Each worker loads its own share of the merged weights to CPU through the model's weight-loading mappings and checks it. A failure here still resumes the old version.",
+     "active": ["r6", "t-pause"]},
+    {"title": "Copy the weights in place",
+     "text": "Every worker copies its staged shard into the resident device tensors and reads each one back. The compiled Neuron graphs are kept: no recompilation, no restart.",
+     "active": ["r7", "t-pause"]},
+    {"title": "Resume on the new version",
+     "text": "With every worker's acknowledgement, serving resumes on v2 and the waiting request gets the version it named. Requests for v1 now get HTTP 409, and v1's merged files are deleted.",
+     "active": ["r8", "t-serve2"]}
+  ],
+  "info": {
+    "refresh-export": {"title": "Adapter export (GPU trainer)", "text": "SkyRL's trainer-only role writes the Megatron LoRA adapter as PEFT files to <model_id>/rollout engine_weights/<ckpt>.tar.gz. The checkpoint name is an immutable version."},
+    "refresh-start": {"title": "Middleware (API server)", "text": "ART's ModelResolver middleware resolves the requested version and runs one refresh at a time. A replaced version gets HTTP 409, an unknown name 404, and every request 503 after a failed copy, until the engine restarts."},
+    "refresh-prepare": {"title": "Preparation on each node", "text": "One worker per node starts a separate process that downloads the archive and merges it with PEFT's arithmetic, matching tensors by the base checkpoint's own names. No model class is loaded, so the merge is model-independent."},
+    "refresh-check": {"title": "Checks before the pause", "text": "Every worker checks the prepared checkpoint against the model it holds: where each tensor goes and how it is packed and sharded. Model and serving problems fail the preparation while the old version keeps serving."},
+    "refresh-drain": {"title": "Drain and pause", "text": "The middleware waits for in-flight responses, aborting any still running after a timeout, then pauses generation with its caches cleared, so no request sees a partly updated model."},
+    "refresh-stage": {"title": "Staging (worker extension)", "text": "With requests paused, each worker loads its shard of the merged weights to CPU through the model's own weight-loading mappings (fused projections, tensor-parallel slices) and checks it before touching the device."},
+    "refresh-copy": {"title": "In-place weight copy (worker extension)", "text": "ART's WeightRefreshWorker copies each staged tensor into the resident Neuron tensor and reads it back, then acknowledges. Parameter objects and compiled graphs are kept."},
+    "refresh-resume": {"title": "Resume", "text": "With acknowledgements from every worker on every node, the middleware advertises the new version, resumes generation and releases the old version's merged files. The base checkpoint is never deleted."}
+  }
+}
+</script>
+<ol class="fig-fallback">
+  <li>The next request names the new version, which starts one refresh.</li>
+  <li>Each node's leader downloads the adapter from S3.</li>
+  <li>It merges the adapter into the node's immutable base on CPU.</li>
+  <li>Every worker checks that it can apply the merge; all of this while the old version serves.</li>
+  <li>The API server drains in-flight requests, pauses generation and clears caches.</li>
+  <li>Every worker stages and checks its shard of the merged weights.</li>
+  <li>Every worker copies its shard into its resident device tensors, reads it back and acknowledges.</li>
+  <li>Serving resumes on the new version; requests for the replaced version get 409.</li>
+</ol>
+<p class="fig-caption">How the Trainium rollout engine activates a new LoRA version. Step through it, or click a box.</p>
+</div>
+</div>
+
+<script>
+	import './figures.js';
+</script>

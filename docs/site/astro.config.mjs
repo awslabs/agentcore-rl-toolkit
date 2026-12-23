@@ -100,6 +100,10 @@ export default defineConfig({
 							label: 'Training a SWE-Grep agent using ART and SkyRL Tinker',
 							slug: 'blog/training-swe-grep-agent-tinker',
 						},
+						{
+							label: 'Agentic RL over hybrid and distributed compute',
+							slug: 'blog/agentic-rl-hybrid-distributed-compute',
+						},
 					],
 				},
 				{

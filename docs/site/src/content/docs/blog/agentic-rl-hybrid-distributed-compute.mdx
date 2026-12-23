@@ -1,0 +1,330 @@
+---
+title: Enabling Agentic RL over Hybrid and Distributed Compute
+description: Training on GPUs while generating agentic RL rollouts on AWS Trainium with ART and SkyRL — how the hybrid loop works, how the rollout engine activates new LoRA policies in place, and how learning quality, speed and cost compare with GPU rollouts.
+---
+
+import HybridLoopFigure from '../../../components/blog/agentic-rl-hybrid-distributed-compute/HybridLoopFigure.astro';
+import WeightRefreshFigure from '../../../components/blog/agentic-rl-hybrid-distributed-compute/WeightRefreshFigure.astro';
+import LearningQualityFigure from '../../../components/blog/agentic-rl-hybrid-distributed-compute/LearningQualityFigure.astro';
+import LogprobMismatchFigure from '../../../components/blog/agentic-rl-hybrid-distributed-compute/LogprobMismatchFigure.astro';
+
+_By [Zeren Shui](https://github.com/shuix007), [Hao Zhou](https://github.com/howardzhou), [Danylo Vashchilenko](https://github.com/hellodanylo) and [Panpan Xu](https://github.com/lliquid) · December 23, 2026_
+
+:::note[TL;DR]
+- **Train on GPUs, generate rollouts on AWS Trainium—without reducing RL
+  quality.** We ran synchronous agentic RL on Qwen3.8-27B with a rollout engine
+  hosted on an AWS Trainium instance and a trainer hosted on a GPU instance.
+  Trainium-generated rollouts achieved comparable training reward and final test
+  accuracy to GPU-generated rollouts. A RL run with the Trainium rollout can
+  take similar time and cost to the GPU rollout.
+- **Scale each part of the RL loop independently.** AgentCore RL Toolkit (ART)
+  and SkyRL connect agents running on AgentCore Runtime, policy sampling on
+  Trainium, and LoRA training on GPUs. These resources can be provisioned
+  independently—even across AWS regions—giving teams more freedom to use
+  available hardware and allocate capacity between sampling and training.
+- **Next: asynchronous RL and more models.** We will extend the hybrid mode to
+  asynchronous RL and add score centering as a safeguard against train–inference
+  mismatch, and we will support more models.
+:::
+
+## 1. Motivation
+
+Improving a language model with Agentic RL requires running it through many
+agentic tasks repeatedly. Each rollout consists of many model calls and tool
+executions. Exploring rollouts (trajectories) per task (in Group Relative Policy
+Optimization, [GRPO](https://arxiv.org/abs/2402.03300)) scales this workload
+linearly with respect to the number of rollouts. A team with enough GPU capacity
+to update its model still needs substantial additional capacity to generate the
+rollouts those updates depend on.
+
+These workloads have different hardware resource requirements. **Inference
+engine** serves concurrent agents with long, growing contexts. **Trainer**
+performs forward and backward passes over collected trajectories. **Runtime
+environment** hosts the agents’ tools, applications, and task-specific services.
+Their relative demands change with trajectory length, rollout concurrency, and
+the training recipe. Requiring inference and training to use the same
+accelerator type or location limits a team’s ability to match resources to each
+workload—and to use whatever resource already available to it.
+
+Separating these workloads creates an opportunity: keep a GPU training stack
+while using [AWS Trainium](https://aws.amazon.com/ai/machine-learning/trainium/)
+for rollout inference, and scale agent environments independently. Teams can
+expand sampling capacity without provisioning another identical GPU pool. The
+benefit is flexibility in hardware selection and provisioning, with the
+potential to reduce cost.
+
+The challenge is in preserving learning quality and efficiency across this
+separation. The rollout engine must serve the correct policy version and return
+the token records and probabilities that the trainer needs. Different
+accelerator kernels can introduce numerical differences, and every training
+update must reach the rollout engine efficiently. A lower-cost inference engine
+is useful for RL only if the resulting system still learns effectively.
+
+In this blog, we show how AgentCore RL Toolkit (ART) with
+[SkyRL](https://github.com/skyrl-project/SkyRL) as the selected training backend
+connects agents on [AgentCore
+Runtime](https://aws.amazon.com/blogs/machine-learning/the-new-agentcore-runtime-elastic-optimized-and-consistently-fast-starts/),
+Trainium-based policy inference, and GPU-based LoRA training. We explain how
+policy updates and training records move between these components. We show that
+using Trainium rollout engine preserves learning quality as GPU rollout engine
+with comparable speed and cost.
+
+## 2. Agentic RL with Hybrid and Distributed Compute
+
+Our recipe separates agent execution, policy inference, and training into
+independently provisioned resource pools. Agents run on AgentCore Runtime, the
+rollout engine uses AWS Trainium instances, and the trainer uses GPU instances
+on [Amazon EC2](https://aws.amazon.com/ec2/). ART coordinates the workflow with
+SkyRL as its training backend, allowing each component to be placed and scaled
+independently.
+
+Each training iteration begins with ART launching agents in isolated AgentCore
+Runtime sessions. Agents interact with their tools and environments, sending
+model requests through ART’s rollout gateway. The gateway tokenizes the
+conversation and routes sampling requests through SkyRL to the Trainium rollout
+engine, which serves the policy using
+[vLLM-Neuron](https://github.com/vllm-project/vllm-neuron), the
+[vLLM](https://github.com/vllm-project/vllm) plugin for AWS Trainium. Each
+request identifies the policy version to use. SkyRL runs in a trainer-only role
+on the GPU instances, forwarding inference requests to the external rollout
+engine over HTTP.
+
+As agents execute their tasks, the gateway records the token IDs, log
+probabilities, and loss masks returned by the rollout engine. When each episode
+finishes, the environment supplies a reward. In GRPO, ART computes
+group-relative advantages by subtracting the group’s mean from each rollout’s
+reward, then sends the trajectories, advantages, and loss masks to SkyRL through
+its Tinker-compatible API. SkyRL uses Megatron to update the LoRA adapter on
+GPUs.
+
+After the optimizer step, SkyRL publishes the updated adapter to [Amazon
+S3](https://aws.amazon.com/s3/) under a new checkpoint name. Before serving
+requests for that checkpoint, the Trainium rollout engine loads and activates
+the updated policy. Only the adapter is transferred between the training and
+inference pools while the base weights stay on the trainer node and the rollout
+engine. The next iteration then collects experience using the updated policy.
+
+<HybridLoopFigure />
+
+## 3. Making Trainium Ready for Agentic RL Rollout
+
+The architecture above lets us use AWS Trainium for rollout inference while
+keeping training on GPUs. Making this setup effective requires an inference
+engine that handles repeated agent interactions efficiently and incorporates
+frequent policy updates. We built on top of vLLM-Neuron, the vLLM plugin for AWS
+Trainium accelerators, adapting the serving configuration and extending its
+capabilities for agentic RL.
+
+### 3.1 Efficient Inference for Multi-Turn Agents
+
+We optimize the base model's efficiency on Trainium using [AWS Transform
+Custom](https://docs.aws.amazon.com/transform/latest/userguide/transform-aws-customs.html)
+and [Neuron Agentic
+Development](https://github.com/aws-neuron/neuron-agentic-development). On a
+lower level, we optimize the [Neuron Kernel Interface
+(NKI)](https://awsdocs-neuron.readthedocs-hosted.com/en/latest/nki/index.html)
+kernels to reduce redundant computation and memory movement. Because the
+Trainium serving backend executes precompiled graphs with fixed tensor shapes,
+we configured multiple batch-size and context-length
+[buckets](https://awsdocs-neuron.readthedocs-hosted.com/en/v2.34.0/vllm-neuron/docs/guides/reference-configuration.html#compilation-options)
+to handle variable-length requests efficiently. On top of this, we also sweep
+various serving parameters to find the best configuration. Agent rollout
+workload has a distinctive pattern as agents extend the same conversation
+repeatedly. To exploit this pattern, we improve prefix cache hit rate by
+optimizing the routing algorithm that routes each rollout’s successive request
+to the same replica. On a multi-turn agentic dataset
+[AppWorld](https://github.com/StonyBrookNLP/appworld), a [prior Trainium
+port](https://github.com/vllm-project/vllm-neuron/pull/54) of the
+[Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) model could not sustain
+the RL rollout load. In the first RL step it generated 75.7 output tokens per
+second, and 20 of 72 rollouts timed out. On the same step and hardware, [our
+optimized serving path](https://github.com/vllm-project/vllm-neuron/pull/131) in
+vLLM-Neuron generats 640–800 tokens per second with no timeouts.
+
+### 3.2 Updating the Policy Without Restarting Inference
+
+In an Agentic RL loop, every training iteration produces an updated policy that
+the rollout engine must activate before collecting the next rollout batch.
+Policy refresh is therefore a recurring cost. Restarting the engine and
+repeating graph compilation or loading at every update would add substantial
+overhead. Our implementation keeps the compiled graphs and device tensors
+resident. After a training step, SkyRL publishes a versioned LoRA adapter to
+Amazon S3. Each inference node downloads the adapter and merges it with its
+local copy of the base model.
+
+Preparation can proceed while the previous policy continues serving. To activate
+the update, the system drains or stops outstanding requests, pauses generation,
+and clears KV caches associated with the previous weights. Each worker stages
+and validates its shard, copies the new weights into the existing device
+tensors. Serving resumes under the new version only after all workers
+acknowledge the update.
+
+<WeightRefreshFigure />
+
+### 3.3 Preserving Agreement Between Sampling and Training
+
+Training and inference engines can produce different token probabilities because
+their kernels, batching, and numerical execution differ, known as
+[training–inference mismatch](https://vllm.ai/blog/2026-08-21-isoexec). The
+train-inference mismatch can cause unstable RL training. Running inference on
+Trainium while training on GPUs introduces additional implementation differences
+through their distinct accelerator kernels and compiler paths. [AWS Neuron’s
+accuracy
+guidance](https://awsdocs-neuron.readthedocs-hosted.com/en/v2.33.1/inference-legacy/nxd-inference/misc/nxdi-troubleshooting.html)
+likewise identifies operator implementations, kernel fusion, and precision
+changes as potential causes of numerical deviations.
+
+Before each update, the trainer recomputes the log probability of every
+generated token with the same weights the rollout engine used; prompts and tool
+outputs are excluded. ART keeps the larger kinds of mismatch out by
+construction: its gateway records the exact token IDs the engine served, tool
+output is masked out of the loss, both sides use the same sampling temperature,
+and every request names its policy version.
+
+ART’s loss uses these probabilities through importance sampling. Each generated
+token’s advantage is weighted by the ratio of the trainer’s probability to the
+rollout engine’s with no truncation or masking. Because each batch gets one
+on-policy update, the ratio corrects only the implementation differences between
+the two sides; Section 4.3 measures how large they are.
+
+## 4. Experiment
+
+We conduct experiments to evaluate whether moving rollout inference from GPUs to
+Trainium preserves agent learning quality without increasing the cost of the
+complete RL workflow.
+
+### 4.1 Experiment Settings
+
+We fine-tune Qwen3.8-27B with LoRA on AppWorld, a benchmark of multi-step tasks
+involving simulated applications such as Email, Spotify, and Venmo. Following
+ART’s [AppWorld agent
+example](/agentcore-rl-toolkit/examples/strands-appworld-agent/), the agent
+writes and executes Python code to discover and call application APIs, with
+task-specific tests providing reward signals. Both runs use a GPU trainer on one
+`p5.48xlarge` instance (8 x H100). The GPU baseline uses a second `p5.48xlarge`
+instance for rollout inference while the hybrid run replaces that rollout engine
+with a `trn2.48xlarge` instance (16 x AWS Trainium2) running vLLM-Neuron. Both
+runs separate training from inference. The trainer runs SkyRL's Megatron backend
+with LoRA rank 8 on all linear layers, and every rollout runs as an AgentCore
+Runtime session. Both rollout engines use vLLM 0.32.0 (Trainium with the
+vLLM-Neuron plugin). Each training run uses 18 tasks with 16 rollouts per task
+per optimizer step, totaling 5,760 rollouts over 20 steps and four training
+epochs. We evaluate on the development set every five steps and select the
+checkpoint with the highest development-set task success rate. We evaluate the
+selected checkpoints on the held-out test_normal and test_challenge splits. A
+detailed experiment configuration can be found in this
+[[tutorial](/agentcore-rl-toolkit/guides/skyrl-hybrid-training/)].
+
+### 4.2 Learning Quality
+
+The primary question is whether using the Trainium rollout engine for the RL
+leads to agent performance improvement comparable to the GPU rollout engine. To
+answer this question, we examine the training reward and held-out task success
+of two RL runs with the two different rollout engines. As shown in the following
+two figures, using Trainium as the rollout engine does not measurably change
+what the model learned.
+
+- **Comparable training reward**. Mean training reward per epoch differs by at
+  most 0.006 between the setups (0.935 → 0.967 for GPU vs 0.929 → 0.964 for
+  Trainium rollouts).
+- **No significant difference in held-out success**. Averaged over five eval
+  runs, the checkpoint with the best development set performance from the
+  Trainium-rollout run solves 66.2% of the 585 held-out tasks and the
+  GPU-rollout checkpoint solves 66.5%, both improves the base model (55.0%) by
+  about 11 points. The 0.3-point gap is not significant: paired over tasks, its
+  95% confidence interval is −0.7 to +1.4 points (p = 0.57). The GPU-rollout
+  checkpoint is 1.3 points ahead on test_normal, and the two tie on
+  test_challenge at 58.4%. With greedy decoding, repeating an eval moves a
+  split's success rate by 0.4–1.3 points (one standard deviation).
+
+<LearningQualityFigure />
+
+### 4.3 Train–Inference Agreement
+
+We measured the agreement described in Section 3.3 in both runs from the
+trainer’s recomputed log probabilities at every step and show the results in the
+following figure. The mean absolute logprob difference between rollout and
+trainer, averaged over the 20 steps, is 0.0053 with both rollout engines. The
+largest single-token difference in a step ranges from 0.65 to 3.0 with Trainium
+rollouts and from 0.60 to 4.6 with GPU rollouts. This demonstrates that, in this
+agentic RL experiment, the Trainium rollout does not add extra train–inference
+mismatch compared to the GPU rollout. At the first training step, the importance
+ratio changed each generated token's gradient weight by 0.7% on average and its
+mean was 1. Only 0.1% of tokens had an importance ratio outside [0.8, 1.25].
+Both rollout engines gave the same numbers. This provides evidence that with the
+same weights on the trainer and the rollout engine, the importance-sampling
+correction had little train-inference mismatch to correct but mainly absorbs
+numerical noise.
+
+<LogprobMismatchFigure />
+
+### 4.4 RL Efficiency
+
+We compare the efficiency and cost of the RL runs with Trainium and GPU rollout
+engines.
+
+- **Comparable speed**. The RL run with the Trainium rollout engine finished in
+  4.40 hours, against 4.44 hours for the GPU engine.
+- **Cost follows price**. The RL cost depends on the hourly price. The [Capacity
+  Blocks price](https://aws.amazon.com/ec2/capacityblocks/pricing/) of the EC2
+  instance for the Trainium rollout engine (`trn2.48xlarge`) is $35.76 per hour
+  compared to $47.76 per hour for the GPU instance (`p5.48xlarge`). With the
+  comparable time cost, the rollout engine cost is $212 for the GPU instance
+  against $157 for the Trainium instance. The trainer cost about the same in
+  both runs ($210 vs $212). In total, the hybrid RL costs $367 against $424 for
+  the GPU-only RL run.
+- **Start-up cost of Trainium engine**. Trainium models require compilation
+  ahead-of-time. The Trainium rollout engine start-up took 54 minutes with a
+  cold cache compared to under 2 minutes for the GPU rollout engine. Including
+  start-up, the hybrid run costs $400 against $425 for the GPU-only run. Note
+  that model compilation is a one-time fixed cost at launching that amortizes as
+  RL runs get longer.
+
+| Key result | GPU Rollout | Trainium Rollout |
+| --- | :---: | :---: |
+| Total RL time | 4.44 h | 4.40 h |
+| Total RL cost (rollout + trainer) | $424 ($212 + $212) | $367 ($157 + $210) |
+| Cost per training rollout | $0.074 | $0.064 |
+| Rollout tokens generated | 9.60 M | 9.45 M |
+| Cost including rollout engine start-up | $425 | $400 |
+
+## 5. Getting Started
+
+Getting started takes three steps:
+
+1. Deploy the AppWorld agent to AgentCore Runtime and start the SkyRL trainer on
+   a GPU host.
+2. Start a `trn2.48xlarge` EC2 instance with read access to the trainer's
+   checkpoint storage. Following the
+   [guide](https://github.com/vllm-project/vllm-neuron/pull/131) to set up the
+   instance and start the vLLM-Neuron engine, then point SkyRL to it.
+3. Point ART's training loop at SkyRL and run the example.
+
+A detailed guide and configuration for reproducing the hybrid RL result is in
+[hybrid training example](/agentcore-rl-toolkit/guides/skyrl-hybrid-training/)
+and the [external sampling
+guide](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/README.md).
+
+## 6. What's Next
+
+Next, we will extend the hybrid training mode to asynchronous RL, which overlaps
+rollout generation with policy optimization to improve the utilization of both
+compute pools. In the synchronous loop, the GPUs idle while agents roll out, and
+the rollout engine idles while the trainer trains and the policy refreshes.
+Overlapping the two builds on the versioned policies already in place, but it
+also needs a bound on how stale a sample may be, and a clipping policy for the
+importance ratio, which would then carry real off-policy corrections instead of
+bf16 noise. We will add support for [score
+centering](https://modal.com/blog/toward-rl-on-mixed-precision-mixed-accelerator-samplers),
+a per-token correction safeguard against train–inference mismatch. Score
+centering requires the Trainium rollout engine to return probabilities for its
+most likely tokens, not only for the sampled one. We will support more models
+and share a tutorial for onboarding custom models. We welcome serving profiles
+for other models and instances, other rollout engines that implement the
+[sampling server
+contract](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/README.md#sampling-server-contract),
+and reproducible benchmarks; the [hybrid training
+guide](/agentcore-rl-toolkit/guides/skyrl-hybrid-training/) and the
+[contribution
+guide](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/CONTRIBUTING.md)
+are the places to start.
