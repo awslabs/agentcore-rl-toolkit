@@ -6,7 +6,6 @@ Usage:
 
 import argparse
 import asyncio
-import dataclasses
 import logging
 import os
 import signal
@@ -18,6 +17,7 @@ import boto3
 import numpy as np
 from sagemaker.train.training_session import AdamParams, ServiceClient
 
+from agentcore_rl_toolkit.backends.metrics import resolve_backend, start_metrics
 from agentcore_rl_toolkit.backends.sagemaker.budget import StepBudgetCheck, get_prices, settled_spend
 from agentcore_rl_toolkit.backends.sagemaker.config import Config, load_config
 from agentcore_rl_toolkit.backends.sagemaker.datum import trace_record_to_datum
@@ -37,22 +37,6 @@ FINAL_READ_INTERVAL_S = 75
 FINAL_READ_MAX_WAIT_S = 300
 
 
-def _init_wandb(config: Config, run_name: str):
-    if not config.wandb_project:
-        return None
-    try:
-        import wandb
-
-        return wandb.init(
-            project=config.wandb_project,
-            name=config.wandb_run_name or run_name,
-            config=dataclasses.asdict(config),
-        )
-    except ImportError:
-        logger.warning("wandb not installed; skipping W&B logging (pip install wandb)")
-        return None
-
-
 def compute_grpo_advantages(group_rewards: list[float], eps: float = 1e-8) -> list[float]:
     """Center and normalize rewards within a GRPO group."""
     arr = np.array(group_rewards, dtype=np.float64)
@@ -64,6 +48,7 @@ def compute_grpo_advantages(group_rewards: list[float], eps: float = 1e-8) -> li
 
 
 async def train(config: Config) -> None:
+    metrics_backend = resolve_backend(config.metrics_backend, config.wandb_project)
     if not config.dataset_path:
         raise ValueError("dataset_path is required")
     # Resolve prices before the session exists, so a missing list price costs nothing.
@@ -100,10 +85,11 @@ async def train(config: Config) -> None:
 
     gateway: ThreadedGatewayServer | None = None
     rollout_client: AgentCoreHttpClient | None = None
-    wandb_run: Any = None
+    tracker = None
+    failed = False
     budget_check: StepBudgetCheck | None = None
     try:
-        wandb_run = _init_wandb(config, tc.training_session_name)
+        tracker = start_metrics(metrics_backend, config, tc.training_session_name)
 
         tokenizer = tc.get_tokenizer()
         backend = SageMakerSdkBackend(tc.create_sampling_client())
@@ -195,8 +181,8 @@ async def train(config: Config) -> None:
             scores = [reward for _, reward, _ in results]
             acc = float(np.mean(scores))
             logger.info("  eval/accuracy=%.4f (n=%d, step=%d)", acc, len(scores), step)
-            if wandb_run:
-                wandb_run.log({"eval/accuracy": acc, "eval/n": len(scores)}, step=step)
+            if tracker:
+                tracker.log({"eval/accuracy": acc, "eval/n": len(scores)}, step=step)
 
         global_step = 0
         budget_exhausted = False
@@ -218,8 +204,8 @@ async def train(config: Config) -> None:
 
                 if budget_check is not None:
                     status = budget_check.check(await describe_session(), global_step)
-                    if wandb_run:
-                        wandb_run.log(
+                    if tracker:
+                        tracker.log(
                             {"budget/spent_usd": status.spent_usd, "budget/projected_usd": status.projected_usd},
                             step=global_step,
                         )
@@ -272,8 +258,8 @@ async def train(config: Config) -> None:
                 metrics["timestamp"] = datetime.now().isoformat()
                 metrics.update({f"train/{k}": v for k, v in fwd_bwd_result.metrics.items()})
                 logger.info("  step=%d  reward=%.4f", global_step, metrics["sampler/mean_reward"])
-                if wandb_run:
-                    wandb_run.log(
+                if tracker:
+                    tracker.log(
                         {k: v for k, v in metrics.items() if k not in ("step", "epoch", "timestamp")}, step=global_step
                     )
 
@@ -303,6 +289,9 @@ async def train(config: Config) -> None:
                 lambda: tc.save_weights_for_sampler(description="final weights").result(timeout=config.train_op_timeout)
             )
             logger.info("Inference model package: %s", w.model_package_arn)
+    except BaseException:
+        failed = True
+        raise
     finally:
         tc.stop()  # first: nothing may preempt stopping the billing session
         if budget_check is not None:
@@ -311,8 +300,8 @@ async def train(config: Config) -> None:
             gateway.shutdown()
         if rollout_client is not None:
             await rollout_client.aclose()
-        if wandb_run:
-            wandb_run.finish()
+        if tracker:
+            tracker.finish(failed=failed)
 
     logger.info("Done.")
 

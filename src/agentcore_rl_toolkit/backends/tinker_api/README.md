@@ -120,3 +120,13 @@ slowest agent.
 The output directory contains rollout records, metrics, evaluation results
 when enabled, and checkpoint paths on the endpoint. Set `wandb_project` to
 publish metrics to W&B. Use `--log-level DEBUG` for detailed client logs.
+
+To use MLflow instead, install `mlflow-skinny` and set `"metrics_backend": "mlflow"`
+in the JSON config. Set `MLFLOW_TRACKING_URI` and optionally `MLFLOW_EXPERIMENT_ID`
+(default `0`) in the environment. Each training run records numeric training and
+evaluation metrics at their training steps and saves the latest checkpoint path
+and optimizer step count as run tags. Missing evaluation scores are omitted.
+
+Omitting `metrics_backend` preserves the existing `wandb_project` behavior.
+Use `"wandb"` to require a W&B project or `"none"` to turn off external tracking
+without disabling local output.

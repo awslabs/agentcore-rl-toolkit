@@ -53,6 +53,11 @@ max_rollout_time: 1800.0
 acr_tps_limit: 5
 
 # --- Logging ---
+# Omit metrics_backend to use W&B only when wandb_project is set.
+# Choose "none" to disable tracking or "wandb" to require a project.
+# For MLflow, install mlflow-skinny and set MLFLOW_TRACKING_URI and
+# MLFLOW_EXPERIMENT_ID (defaults to 0) before starting GRPO or DAPO.
+# metrics_backend: mlflow
 wandb_project: ""
 wandb_run_name: ""  # defaults to the SageMaker training session name
 
