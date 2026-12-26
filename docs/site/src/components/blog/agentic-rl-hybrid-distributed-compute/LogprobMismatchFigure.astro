@@ -1,0 +1,32 @@
+---
+// Trainer-rollout engine logprob difference per training step (section 4.3): a chart drawn from the table inside.
+// The markup is static; figures.js adds the controls, draws the charts and handles clicks and hovers.
+import './figures.css';
+---
+
+<div class="hybrid-rl-fig not-content">
+<div class="fig-chart" id="fig-mismatch" data-static data-legend-styles="mean|max">
+<div class="chart-legend" aria-hidden="true"></div>
+<svg class="chart" role="img" aria-label="Line chart by training step, on a log scale, of the mean and the maximum absolute difference between the trainer's and the rollout engine's log probabilities, for Trainium and GPU rollouts. The values are in the data table below."></svg>
+<div class="chart-tip" role="status" aria-live="polite"></div>
+<details class="chart-table" open>
+<summary>Data table</summary>
+<!-- From each run's art/metrics.jsonl (generated tokens only): backward/rollout_train_logprobs_abs_diff_mean:mean and _max:max.
+     data-style="max" draws a row dashed with hollow markers; data-scale="log" puts the y axis on a log scale. -->
+<table data-chart="meanmax" data-title="Mean and max abs Δ logprob per step" data-xlabel="training step" data-decimals="5" data-unit="" data-xticks="1,5,10,15,20" data-scale="log">
+<thead><tr><th>Mean and max abs Δ logprob per step</th><th data-x="1">step 1</th><th data-x="2">step 2</th><th data-x="3">step 3</th><th data-x="4">step 4</th><th data-x="5">step 5</th><th data-x="6">step 6</th><th data-x="7">step 7</th><th data-x="8">step 8</th><th data-x="9">step 9</th><th data-x="10">step 10</th><th data-x="11">step 11</th><th data-x="12">step 12</th><th data-x="13">step 13</th><th data-x="14">step 14</th><th data-x="15">step 15</th><th data-x="16">step 16</th><th data-x="17">step 17</th><th data-x="18">step 18</th><th data-x="19">step 19</th><th data-x="20">step 20</th></tr></thead>
+<tbody>
+<tr data-series="trn" data-decimals="5"><th scope="row">Trainium rollout, mean</th><td>0.00593</td><td>0.00499</td><td>0.00516</td><td>0.00516</td><td>0.00511</td><td>0.00517</td><td>0.00521</td><td>0.00520</td><td>0.00528</td><td>0.00531</td><td>0.00511</td><td>0.00509</td><td>0.00513</td><td>0.00564</td><td>0.00522</td><td>0.00531</td><td>0.00599</td><td>0.00520</td><td>0.00496</td><td>0.00570</td></tr>
+<tr data-series="gpu" data-decimals="5"><th scope="row">GPU rollout, mean</th><td>0.00599</td><td>0.00514</td><td>0.00516</td><td>0.00510</td><td>0.00473</td><td>0.00520</td><td>0.00547</td><td>0.00545</td><td>0.00518</td><td>0.00539</td><td>0.00523</td><td>0.00553</td><td>0.00534</td><td>0.00558</td><td>0.00522</td><td>0.00511</td><td>0.00597</td><td>0.00526</td><td>0.00503</td><td>0.00571</td></tr>
+<tr data-series="trn" data-style="max" data-decimals="2"><th scope="row">Trainium rollout, max</th><td>0.86</td><td>0.75</td><td>1.15</td><td>1.44</td><td>0.65</td><td>0.74</td><td>1.69</td><td>1.14</td><td>0.78</td><td>0.75</td><td>2.28</td><td>0.94</td><td>0.90</td><td>3.01</td><td>1.09</td><td>0.77</td><td>1.18</td><td>0.85</td><td>1.79</td><td>1.01</td></tr>
+<tr data-series="gpu" data-style="max" data-decimals="2"><th scope="row">GPU rollout, max</th><td>1.05</td><td>0.83</td><td>1.15</td><td>0.87</td><td>2.62</td><td>1.21</td><td>3.66</td><td>1.03</td><td>1.24</td><td>0.87</td><td>1.14</td><td>1.38</td><td>1.53</td><td>2.10</td><td>4.60</td><td>1.03</td><td>1.60</td><td>1.12</td><td>0.60</td><td>2.44</td></tr>
+</tbody>
+</table>
+</details>
+<p class="fig-caption">Trainer–rollout engine log-probability difference over generated tokens, for each of the 20 training steps, on a log scale. Solid: the mean absolute difference. Dashed: the largest single-token difference in the step, out of several hundred thousand generated tokens; it sits two to three orders of magnitude above the mean. Hover or focus the chart for values.</p>
+</div>
+</div>
+
+<script>
+	import './figures.js';
+</script>

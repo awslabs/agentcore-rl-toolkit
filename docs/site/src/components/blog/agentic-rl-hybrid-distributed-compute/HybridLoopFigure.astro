@@ -1,0 +1,154 @@
+---
+// One RL iteration across the three compute pools (section 2): a step-through diagram.
+// The markup is static; figures.js adds the controls, draws the charts and handles clicks and hovers.
+import './figures.css';
+---
+
+<div class="hybrid-rl-fig not-content">
+<div class="fig-dynamic" id="fig-loop">
+<svg xmlns="http://www.w3.org/2000/svg" class="illo" viewBox="0 0 1200 680" width="1200" height="680" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" role="img" aria-label="One RL iteration across three compute pools. Agents run in isolated AgentCore Runtime sessions and call the model through ART's rollout gateway. The gateway samples through SkyRL on the GPU trainer host, and SkyRL forwards each sample to the vLLM-Neuron rollout engine on AWS Trainium, naming the policy version. Trajectories and rewards go to ART's training loop, which trains the LoRA adapter through SkyRL with Megatron on 8 H100 GPUs. The trainer exports only the adapter to S3, and the rollout engine downloads, merges and activates it before serving the next rollout.">
+<title>One RL iteration across three compute pools</title>
+<defs><pattern id="lp-hatch" width="5.5" height="5.5" patternUnits="userSpaceOnUse" patternTransform="rotate(38)"><line x1="0" y1="0" x2="0" y2="5.5" stroke="#141414" stroke-width="0.75"/></pattern><marker id="lp-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#141414"/></marker><marker id="lp-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3c70e4"/></marker></defs>
+<rect width="1200" height="680" fill="#ececec"/>
+<text x="20" y="30" font-size="13.5" fill="#141414" font-weight="600" letter-spacing="1.5">ONE RL ITERATION ACROSS THREE COMPUTE POOLS</text>
+<line x1="20" y1="42" x2="1180" y2="42" stroke="#141414" stroke-width="1.6"/>
+<text x="20" y="62" font-size="12.5" fill="#141414" fill-opacity="0.75">each pool is placed, provisioned and sized on its own; the two version tags differ only between steps 4 and 5</text>
+
+<!-- Pool: agents on AgentCore Runtime -->
+<rect x="24" y="104" width="300" height="496" fill="url(#lp-hatch)" opacity="0.5"/>
+<rect x="20" y="100" width="300" height="496" fill="#e3e3e3" stroke="#141414" stroke-width="1.2"/>
+<rect x="34" y="88" width="76" height="24" fill="#141414"/><text x="44" y="105" font-size="12" fill="#fff" font-weight="600" letter-spacing="1.5">AGENTS</text>
+<text x="34" y="138" font-size="13" fill="#141414" font-weight="600">agentcore runtime</text>
+<text x="34" y="156" font-size="11.5" fill="#141414" fill-opacity="0.78">one isolated session per rollout</text>
+<g data-id="agent" data-info="agent">
+<rect x="40" y="180" width="128" height="60" fill="url(#lp-hatch)" opacity="0.5"/><rect class="box" x="36" y="176" width="128" height="60" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="48" y="200" font-size="13" fill="#141414" font-weight="600">session</text><text x="48" y="218" font-size="11.5" fill="#141414" fill-opacity="0.78">agent + tools</text>
+<rect x="180" y="180" width="128" height="60" fill="url(#lp-hatch)" opacity="0.5"/><rect class="box" x="176" y="176" width="128" height="60" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="188" y="200" font-size="13" fill="#141414" font-weight="600">session</text><text x="188" y="218" font-size="11.5" fill="#141414" fill-opacity="0.78">agent + tools</text>
+<rect x="40" y="252" width="128" height="60" fill="url(#lp-hatch)" opacity="0.5"/><rect class="box" x="36" y="248" width="128" height="60" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="48" y="272" font-size="13" fill="#141414" font-weight="600">session</text><text x="48" y="290" font-size="11.5" fill="#141414" fill-opacity="0.78">agent + tools</text>
+<rect x="180" y="252" width="128" height="60" fill="url(#lp-hatch)" opacity="0.5"/><rect class="box" x="176" y="248" width="128" height="60" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="188" y="272" font-size="13" fill="#141414" font-weight="600">session</text><text x="188" y="290" font-size="11.5" fill="#141414" fill-opacity="0.78">agent + tools</text>
+<rect class="box" x="36" y="320" width="128" height="60" fill="#ececec" stroke="#636363" stroke-width="1.2" stroke-dasharray="5 4"/><text x="48" y="344" font-size="13" fill="#141414" fill-opacity="0.78" font-weight="600">+ session</text><text x="48" y="362" font-size="11.5" fill="#141414" fill-opacity="0.65">on demand</text>
+<rect class="box" x="176" y="320" width="128" height="60" fill="#ececec" stroke="#636363" stroke-width="1.2" stroke-dasharray="5 4"/><text x="188" y="344" font-size="13" fill="#141414" fill-opacity="0.78" font-weight="600">+ session</text><text x="188" y="362" font-size="11.5" fill="#141414" fill-opacity="0.65">on demand</text>
+</g>
+<g data-id="reward" data-info="reward"><rect x="40" y="436" width="268" height="62" fill="url(#lp-hatch)" opacity="0.5"/><rect class="box" x="36" y="432" width="268" height="62" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="50" y="456" font-size="13" fill="#141414" font-weight="600">task reward</text><text x="50" y="474" font-size="11.5" fill="#141414" fill-opacity="0.78">AppWorld unit tests, per episode</text></g>
+<text x="34" y="572" font-size="11.5" fill="#141414" fill-opacity="0.78">↕ scales with concurrent rollouts</text>
+
+<!-- ART client: coordinates the loop (not a compute pool) -->
+<rect x="372" y="100" width="256" height="496" fill="none" stroke="#141414" stroke-width="1.2" stroke-dasharray="6 4"/>
+<rect x="386" y="88" width="46" height="24" fill="#141414"/><text x="395" y="105" font-size="12" fill="#fff" font-weight="600" letter-spacing="1.5">ART</text>
+<text x="386" y="138" font-size="13" fill="#141414" font-weight="600">art client · cpu</text>
+<text x="386" y="156" font-size="11.5" fill="#141414" fill-opacity="0.78">coordinates the RL loop</text>
+<g data-id="gateway" data-info="gateway"><rect x="392" y="180" width="224" height="112" fill="url(#lp-hatch)" opacity="0.5"/><rect class="box" x="388" y="176" width="224" height="112" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="402" y="200" font-size="13" fill="#141414" font-weight="600">rollout gateway</text><text x="402" y="220" font-size="11.5" fill="#141414" fill-opacity="0.78">renders turns to tokens;</text><text x="402" y="238" font-size="11.5" fill="#141414" fill-opacity="0.78">records token IDs,</text><text x="402" y="256" font-size="11.5" fill="#141414" fill-opacity="0.78">logprobs and loss masks</text></g>
+<g data-id="loop" data-info="loop"><rect x="392" y="428" width="224" height="96" fill="url(#lp-hatch)" opacity="0.5"/><rect class="box" x="388" y="424" width="224" height="96" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="402" y="448" font-size="13" fill="#141414" font-weight="600">training loop</text><text x="402" y="468" font-size="11.5" fill="#141414" fill-opacity="0.78">GRPO advantage =</text><text x="416" y="486" font-size="11.5" fill="#141414" fill-opacity="0.78">reward − group mean</text></g>
+
+<!-- Pool: GPU trainer -->
+<rect x="684" y="104" width="500" height="196" fill="url(#lp-hatch)" opacity="0.5"/>
+<rect x="680" y="100" width="500" height="196" fill="#e3e3e3" stroke="#141414" stroke-width="1.2"/>
+<rect x="694" y="88" width="84" height="24" fill="#141414"/><text x="704" y="105" font-size="12" fill="#fff" font-weight="600" letter-spacing="1.5">TRAINER</text>
+<text x="694" y="138" font-size="13" fill="#141414" font-weight="600">gpu host · p5.48xlarge (8 × H100)</text>
+<text x="694" y="156" font-size="11.5" fill="#141414" fill-opacity="0.78">SkyRL trainer-only role · may run in another Region</text>
+<g data-id="skyrl" data-info="skyrl"><rect x="700" y="180" width="196" height="100" fill="url(#lp-hatch)" opacity="0.5"/><rect class="box" x="696" y="176" width="196" height="100" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="710" y="200" font-size="13" fill="#141414" font-weight="600">SkyRL Tinker API</text><text x="710" y="220" font-size="11.5" fill="#141414" fill-opacity="0.78">forwards each sample</text><text x="710" y="238" font-size="11.5" fill="#141414" fill-opacity="0.78">to the rollout engine,</text><text x="710" y="256" font-size="11.5" fill="#141414" fill-opacity="0.78">naming the version</text></g>
+<g data-id="trainer" data-info="trainer"><rect x="936" y="180" width="232" height="100" fill="url(#lp-hatch)" opacity="0.5"/><rect class="box" x="932" y="176" width="232" height="100" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="946" y="200" font-size="13" fill="#141414" font-weight="600">Megatron LoRA trainer</text><text x="946" y="220" font-size="11.5" fill="#141414" fill-opacity="0.78">forward_backward · optim_step</text>
+<rect x="946" y="238" width="22" height="22" fill="#ececec" stroke="#141414" stroke-width="1"/><rect x="973" y="238" width="22" height="22" fill="#ececec" stroke="#141414" stroke-width="1"/><rect x="1000" y="238" width="22" height="22" fill="#ececec" stroke="#141414" stroke-width="1"/><rect x="1027" y="238" width="22" height="22" fill="#ececec" stroke="#141414" stroke-width="1"/><rect x="1054" y="238" width="22" height="22" fill="#ececec" stroke="#141414" stroke-width="1"/><rect x="1081" y="238" width="22" height="22" fill="#ececec" stroke="#141414" stroke-width="1"/><rect x="1108" y="238" width="22" height="22" fill="#ececec" stroke="#141414" stroke-width="1"/><rect x="1135" y="238" width="22" height="22" fill="#ececec" stroke="#141414" stroke-width="1"/></g>
+
+<!-- Between trainer and rollout engine: S3 and the exported-adapter tag -->
+<text x="852" y="338" font-size="11.5" fill="#141414" fill-opacity="0.78" text-anchor="end">every sample names</text>
+<text x="852" y="354" font-size="11.5" fill="#141414" fill-opacity="0.78" text-anchor="end">its policy version</text>
+<g><rect class="badge" x="904" y="318" width="176" height="40" fill="#dde3f8" stroke="#3c70e4" stroke-width="1.2"/><text x="916" y="334" font-size="11" fill="#141414" fill-opacity="0.78">latest exported adapter</text><text x="916" y="351" font-size="13" fill="#3c70e4" font-weight="700" data-state="exported">v1</text></g>
+<g data-id="s3" data-info="s3"><path class="box" d="M1096,316 L1096,356 A34,9 0 0 0 1164,356 L1164,316" fill="url(#lp-hatch)" stroke="#141414" stroke-width="1.2"/><path d="M1096,336 A34,9 0 0 0 1164,336" fill="none" stroke="#141414" stroke-width="0.9"/><ellipse class="box" cx="1130" cy="316" rx="34" ry="9" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="1130" y="320" font-size="12" fill="#141414" text-anchor="middle" font-weight="700">S3</text></g>
+<text x="1120" y="390" font-size="11.5" fill="#141414" fill-opacity="0.78" text-anchor="end">download + merge</text>
+
+<!-- Pool: Trainium rollout engine -->
+<rect x="684" y="408" width="500" height="192" fill="url(#lp-hatch)" opacity="0.5"/>
+<rect x="680" y="404" width="500" height="192" fill="#e3e3e3" stroke="#141414" stroke-width="1.2"/>
+<rect x="694" y="392" width="146" height="24" fill="#141414"/><text x="704" y="409" font-size="12" fill="#fff" font-weight="600" letter-spacing="1.5">ROLLOUT ENGINE</text>
+<text x="694" y="442" font-size="13" fill="#141414" font-weight="600">aws trainium · trn2.48xlarge</text>
+<text x="694" y="460" font-size="11.5" fill="#141414" fill-opacity="0.78">vLLM-Neuron; new versions load in place</text>
+<g><rect class="badge" x="1014" y="418" width="150" height="40" fill="#dde3f8" stroke="#3c70e4" stroke-width="1.2"/><text x="1026" y="434" font-size="11" fill="#141414" fill-opacity="0.78">serving policy</text><text x="1026" y="451" font-size="13" fill="#3c70e4" font-weight="700" data-state="serving">v1</text></g>
+<g data-id="engine" data-info="engine">
+<rect class="box" x="696" y="478" width="52" height="64" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="722" y="503" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">r1</text><rect x="696" y="524" width="52" height="18" fill="#dde3f8" stroke="#141414" stroke-width="1"/><text x="722" y="537" font-size="10" fill="#141414" text-anchor="middle">TP8</text>
+<rect class="box" x="755" y="478" width="52" height="64" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="781" y="503" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">r2</text><rect x="755" y="524" width="52" height="18" fill="#dde3f8" stroke="#141414" stroke-width="1"/><text x="781" y="537" font-size="10" fill="#141414" text-anchor="middle">TP8</text>
+<rect class="box" x="814" y="478" width="52" height="64" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="840" y="503" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">r3</text><rect x="814" y="524" width="52" height="18" fill="#dde3f8" stroke="#141414" stroke-width="1"/><text x="840" y="537" font-size="10" fill="#141414" text-anchor="middle">TP8</text>
+<rect class="box" x="873" y="478" width="52" height="64" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="899" y="503" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">r4</text><rect x="873" y="524" width="52" height="18" fill="#dde3f8" stroke="#141414" stroke-width="1"/><text x="899" y="537" font-size="10" fill="#141414" text-anchor="middle">TP8</text>
+<rect class="box" x="932" y="478" width="52" height="64" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="958" y="503" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">r5</text><rect x="932" y="524" width="52" height="18" fill="#dde3f8" stroke="#141414" stroke-width="1"/><text x="958" y="537" font-size="10" fill="#141414" text-anchor="middle">TP8</text>
+<rect class="box" x="991" y="478" width="52" height="64" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="1017" y="503" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">r6</text><rect x="991" y="524" width="52" height="18" fill="#dde3f8" stroke="#141414" stroke-width="1"/><text x="1017" y="537" font-size="10" fill="#141414" text-anchor="middle">TP8</text>
+<rect class="box" x="1050" y="478" width="52" height="64" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="1076" y="503" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">r7</text><rect x="1050" y="524" width="52" height="18" fill="#dde3f8" stroke="#141414" stroke-width="1"/><text x="1076" y="537" font-size="10" fill="#141414" text-anchor="middle">TP8</text>
+<rect class="box" x="1109" y="478" width="52" height="64" fill="#f6f6f6" stroke="#141414" stroke-width="1.2"/><text x="1135" y="503" font-size="12" fill="#141414" text-anchor="middle" font-weight="600">r8</text><rect x="1109" y="524" width="52" height="18" fill="#dde3f8" stroke="#141414" stroke-width="1"/><text x="1135" y="537" font-size="10" fill="#141414" text-anchor="middle">TP8</text>
+</g>
+<text x="694" y="574" font-size="11.5" fill="#141414" fill-opacity="0.78">8 replicas per node · add nodes for more rollouts</text>
+
+<!-- Edges -->
+<g data-id="e-call"><path class="edge" d="M306,204 L384,204" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-reply"><path class="edge" d="M386,234 L308,234" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-sample"><path class="edge" d="M614,204 L692,204" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-forward"><path class="edge" d="M864,280 L864,400" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-tokens"><path class="edge" d="M884,402 L884,280" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/><path class="edge" d="M694,234 L616,234" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-episode"><path class="edge" d="M100,382 L100,428" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-records"><path class="edge" d="M500,290 L500,420" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-reward"><path class="edge" d="M306,463 L384,463" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-train"><path class="edge" d="M614,456 L650,456 L650,260 L692,260" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-fb"><path class="edge" d="M894,226 L928,226" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-export"><path class="edge" d="M1130,278 L1130,302" fill="none" stroke="#141414" stroke-width="1.3" marker-end="url(#lp-a)"/></g>
+<g data-id="e-download"><path class="edge" d="M1130,368 L1130,400" fill="none" stroke="#3c70e4" stroke-width="1.3" stroke-dasharray="4 4" marker-end="url(#lp-b)"/></g>
+<text x="110" y="410" font-size="11.5" fill="#141414" fill-opacity="0.78">episode ends</text>
+<text x="510" y="362" font-size="11.5" fill="#141414" fill-opacity="0.78">trajectories</text>
+
+<!-- Step badges: click one to show that step -->
+<g class="goto" data-goto="1"><circle cx="388" cy="176" r="10" fill="#3c70e4"/><text x="388" y="180" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">1</text></g>
+<g class="goto" data-goto="2"><circle cx="500" cy="330" r="10" fill="#3c70e4"/><text x="500" y="334" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">2</text></g>
+<g class="goto" data-goto="3"><circle cx="932" cy="176" r="10" fill="#3c70e4"/><text x="932" y="180" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">3</text></g>
+<g class="goto" data-goto="4"><circle cx="1156" cy="290" r="10" fill="#3c70e4"/><text x="1156" y="294" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">4</text></g>
+<g class="goto" data-goto="5"><circle cx="1156" cy="384" r="10" fill="#3c70e4"/><text x="1156" y="388" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">5</text></g>
+<g class="goto" data-goto="6"><circle cx="696" cy="478" r="10" fill="#3c70e4"/><text x="696" y="482" font-size="11" fill="#fff" text-anchor="middle" font-weight="700">6</text></g>
+
+<text x="20" y="628" font-size="13.5" fill="#141414" font-weight="600" letter-spacing="1.5">COORDINATED ACROSS POOLS</text>
+<line x1="20" y1="640" x2="1180" y2="640" stroke="#141414" stroke-width="1.6"/>
+<text x="20" y="664" font-size="12.5" fill="#141414">token IDs + logprobs + loss masks  ·  rewards + advantages  ·  policy versions  ·  when a new policy becomes active</text>
+</svg>
+
+<script type="application/json" class="fig-data">
+{
+  "hint": "Press Play, pick a step, or click a numbered badge. Click any component for details.",
+  "steps": [
+    {"title": "The agent samples actions and uses tools",
+     "text": "Each model call goes from the agent's session to ART's gateway, which tokenizes the conversation and asks SkyRL for a continuation. SkyRL forwards it to the Trainium rollout engine with model=v1.",
+     "active": ["agent", "gateway", "skyrl", "engine", "e-call", "e-reply", "e-sample", "e-forward", "e-tokens"],
+     "state": {"serving": "v1", "exported": "v1"}},
+    {"title": "ART records the trajectory; the task supplies a reward",
+     "text": "The gateway already holds every generated token with the rollout engine's logprob. When the episode ends, AppWorld's unit tests score it.",
+     "active": ["agent", "reward", "gateway", "loop", "e-records", "e-episode", "e-reward"],
+     "state": {"serving": "v1", "exported": "v1"}},
+    {"title": "The GPU trainer learns from the records",
+     "text": "The training loop centers each reward on its group's mean and sends token-level records to SkyRL, which trains the LoRA adapter with Megatron. Groups whose rollouts all scored the same are skipped.",
+     "active": ["loop", "skyrl", "trainer", "e-train", "e-fb"],
+     "state": {"serving": "v1", "exported": "v1"}},
+    {"title": "The trainer publishes a versioned adapter",
+     "text": "After optim_step, SkyRL exports only the adapter to S3 under a new checkpoint name. The rollout engine is still serving v1: exporting is not activating.",
+     "active": ["trainer", "s3", "e-export"],
+     "state": {"serving": "v1", "exported": "v2", "exported:flag": true}},
+    {"title": "The rollout engine prepares and activates v2",
+     "text": "The next request names v2. Each Trainium node downloads the adapter and merges it into its own base while v1 keeps serving, then swaps the weights in place during a pause.",
+     "active": ["skyrl", "engine", "s3", "e-forward", "e-download"],
+     "state": {"serving": "v1 → v2 loading", "serving:flag": true, "exported": "v2"}},
+    {"title": "The next rollout uses v2",
+     "text": "Requests name v2 and get exactly those weights. A request that still names v1 is rejected instead of silently getting newer weights.",
+     "active": ["agent", "gateway", "skyrl", "engine", "e-call", "e-reply", "e-sample", "e-forward", "e-tokens"],
+     "state": {"serving": "v2", "exported": "v2"}}
+  ],
+  "info": {
+    "agent": {"title": "Agent on AgentCore Runtime", "text": "ART's Strands agent for AppWorld: it writes and runs Python code to discover and call the apps' APIs. Each rollout runs in its own isolated AgentCore Runtime session, and for training its model client points at ART's rollout gateway with a per-rollout key."},
+    "reward": {"title": "Task reward", "text": "AppWorld's task-specific unit tests score each finished episode; the reward is the share of tests that pass."},
+    "gateway": {"title": "ART rollout gateway", "text": "An OpenAI- and Anthropic-compatible endpoint that owns tokenization in both directions, so trajectories are recorded as exact token IDs, the rollout engine's per-token logprobs and a mask of generated tokens, with no re-tokenization."},
+    "loop": {"title": "ART training loop", "text": "Picks a batch of tasks, runs a group of rollouts per task, computes GRPO advantages (each reward minus its group's mean) and drives SkyRL through the Tinker API: sample, forward_backward, optim_step and save_weights_for_rollout engine."},
+    "skyrl": {"title": "SkyRL Tinker API (trainer-only role)", "text": "SkyRL's Tinker-compatible server, started with --runtime-role trainer. It keeps forward_backward and optim_step on the GPUs and forwards every sample to the rollout engine's /v1/completions, naming the policy version as the model: <model_id>_<ckpt>."},
+    "trainer": {"title": "Megatron LoRA trainer", "text": "SkyRL's Megatron backend trains a LoRA adapter on Qwen3.8-27B across the 8 H100 GPUs of one p5.48xlarge and, after each optimizer step, exports only the adapter's PEFT files."},
+    "engine": {"title": "Trainium rollout engine", "text": "Stock vLLM with vLLM-Neuron and ART's skyrl_rollout engine plugin. Its middleware resolves the version a request names, keeps each rollout on one replica and runs one refresh at a time; its worker extension copies merged weights into the resident tensors, keeping the compiled graphs."},
+    "s3": {"title": "Adapter checkpoints in S3", "text": "SkyRL writes each adapter to <model_id>/rollout engine_weights/<ckpt>.tar.gz. Checkpoint names are immutable versions. Each Trainium node downloads only this archive and merges it locally."}
+  }
+}
+</script>
+<p class="fig-caption">One RL iteration across the three compute pools. Press Play, or click a numbered badge or a component.</p>
+</div>
+</div>
+
+<script>
+	import './figures.js';
+</script>
