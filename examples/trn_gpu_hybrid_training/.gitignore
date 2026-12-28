@@ -1,0 +1,7 @@
+# Written by prepare_tasks.py
+appworld_train_4_epochs.jsonl
+appworld_dev.jsonl
+# Your copy of config.tinker.json.example; it holds your Runtime ARN
+config.tinker.json
+# The training loop's output_dir in config.tinker.json.example
+outputs/

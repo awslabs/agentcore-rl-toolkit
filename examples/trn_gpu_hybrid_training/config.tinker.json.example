@@ -2,7 +2,7 @@
   "endpoint": "http://127.0.0.1:18080",
   "base_model": "/models/Qwen3.8-27B",
   "tokenizer": "/models/Qwen3.8-27B",
-  "dataset": "appworld_train_4ep.jsonl",
+  "dataset": "appworld_train_4_epochs.jsonl",
   "agent_runtime_arn": "arn:aws:bedrock-agentcore:REGION:ACCOUNT:runtime/RUNTIME_ID",
   "gateway_host": "PRIVATE_IP_REACHABLE_FROM_AGENTCORE",
   "gateway_port": 18081,

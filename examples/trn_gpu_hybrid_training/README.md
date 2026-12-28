@@ -2,20 +2,30 @@
 
 This example trains the [AppWorld agent](../strands_appworld_agent/README.md) with SkyRL on GPU
 while rollouts sample on Trn2. The agent is the original example's
-[`rl_app.py`](../strands_appworld_agent/rl_app.py), unchanged; this folder adds only the training
-configuration. The settings are those of the [reference run](#reference-run) below. Trn2 and the
-model are this example's choices; the [hybrid training section](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/README.md#hybrid-training-gpu-trainer-with-separate-sampling-hardware)
+[`rl_app.py`](../strands_appworld_agent/rl_app.py), unchanged; this folder adds the task files and
+the trainer, sampler and training-loop configuration. The settings are those of the
+[reference run](#reference-run) below. Trn2 and the model are this example's choices; the
+[hybrid training section](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/README.md#hybrid-training-gpu-trainer-with-separate-sampling-hardware)
 covers other sampling hardware.
 
 | Part | Setting |
 |---|---|
-| Model | Qwen3.8-27B, bf16, thinking disabled |
+| Model | Qwen3.8-27B (`Qwen/Qwen3.8-27B` on Hugging Face), bf16, thinking disabled |
 | Agent | The AppWorld example on AgentCore Runtime, one session per rollout |
 | Trainer | One `p5.48xlarge` (8 × H100): SkyRL `a6c07705` with ART's patches, Megatron TP4, LoRA rank 8 on all linear layers |
 | Sampler | One `trn2.48xlarge`: vLLM-Neuron, 8 replicas of TP8 with 16 sequences each, 64K context, bf16 KV cache |
 | Training data | AppWorld's `train` split (90 tasks), 4 epochs |
 | Schedule | 20 steps of 18 tasks × 16 rollouts, one optimizer step per batch: 5,760 rollouts |
 | Evaluation | `dev` split (57 tasks) every 5 steps; held-out `test_normal` and `test_challenge` (585 tasks) after training |
+
+| File | Used in |
+|---|---|
+| [`prepare_tasks.py`](prepare_tasks.py) | [Prepare tasks](#prepare-tasks): writes the training and `dev` task files |
+| [`skyrl_backend_config.json`](skyrl_backend_config.json) | [Trainer](#trainer): SkyRL's `SKYRL_BACKEND_CONFIG` |
+| [`vllm_neuron/qwen3.8-27b.yaml`](vllm_neuron/qwen3.8-27b.yaml), [`vllm_neuron/qwen3.8-27b.env`](vllm_neuron/qwen3.8-27b.env) | [Sampler](#sampler): the vLLM-Neuron serving profile |
+| [`config.tinker.json.example`](config.tinker.json.example) | [Training loop](#training-loop): ART's loop configuration |
+
+Commands run from this folder unless a step names another.
 
 ## Deploy the agent
 
@@ -27,88 +37,91 @@ the training config.
 
 ## Prepare tasks
 
-Each dataset row is one agent payload, `{"task_id": ...}`. The training loop takes `batch_size`
-rows per step in file order, so 20 steps of 18 tasks use 360 rows: the 90 `train` tasks four
-times, each epoch shuffled. Run this where you ran `appworld download data`:
+Download AppWorld's data in the original example's folder, as in its
+[Installation](../strands_appworld_agent/README.md#installation) section. Then write the task
+files:
 
-```python
-import json
-import random
-from pathlib import Path
-
-splits = Path("data/datasets")
-train = splits.joinpath("train.txt").read_text().split()
-with open("appworld_train_4ep.jsonl", "w") as f:
-    for epoch in range(4):
-        ids = list(train)
-        random.Random(epoch).shuffle(ids)
-        f.writelines(json.dumps({"task_id": t}) + "\n" for t in ids)
-with open("appworld_dev.jsonl", "w") as f:
-    dev = splits.joinpath("dev.txt").read_text().split()
-    f.writelines(json.dumps({"task_id": t}) + "\n" for t in dev)
+```bash
+python prepare_tasks.py
 ```
+
+The script reads AppWorld's split lists from `../strands_appworld_agent/data/datasets`
+(`--datasets` selects another copy) and writes, in this folder, the two files that
+`config.tinker.json.example` names:
+
+- `appworld_train_4_epochs.jsonl`: the 90 `train` tasks four times, each epoch shuffled with a
+  fixed seed (360 rows).
+- `appworld_dev.jsonl`: the 57 `dev` tasks, for in-loop evaluation.
+
+Each row is one agent payload, `{"task_id": ...}`. The training loop has no notion of epochs: each
+step takes the next `batch_size` rows in file order, so 20 steps of 18 tasks use all 360 rows. The
+script fails if the training file has fewer than `steps × batch_size` rows for
+`config.tinker.json`, or for the example when that is absent.
 
 ## Train with SkyRL and Trn2
 
-Run the training loop in an environment with ART's Tinker API dependencies
-(see the [Tinker API recipe](../../src/agentcore_rl_toolkit/backends/tinker_api/README.md)),
-separately from the Runtime's agent dependencies.
+Follow the five steps of ART's
+[hybrid training section](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/README.md#hybrid-training-gpu-trainer-with-separate-sampling-hardware):
+SkyRL version and patches, network and permissions, the trainer, the sampler and the training loop.
+Every host needs this repository and the base checkpoint, at `/models/Qwen3.8-27B` in the commands
+below. The reference run ran the training loop on the trainer host, where the config's `endpoint`
+reaches SkyRL's API on its default loopback address. This example's settings for the last three
+steps follow.
 
 ### Trainer
 
-Start the SkyRL trainer as described in the
-[external sampling guide](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/README.md#launch-the-trainer).
-The reference run's `SKYRL_BACKEND_CONFIG`, without its log and LoRA sync paths:
+Start the trainer as described in its
+[launch instructions](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/README.md#launch-the-trainer),
+with these settings:
 
-```json
-{
-  "trainer.placement.policy_num_nodes": 1,
-  "trainer.placement.policy_num_gpus_per_node": 8,
-  "trainer.policy.language_model_only": true,
-  "trainer.policy.megatron_config.tensor_model_parallel_size": 4,
-  "trainer.policy.megatron_config.pipeline_model_parallel_size": 1,
-  "trainer.policy.megatron_config.context_parallel_size": 1,
-  "trainer.policy.megatron_config.lora_config.lora_type": "lora",
-  "trainer.policy.megatron_config.lora_config.merge_lora": false,
-  "trainer.policy.model.lora.target_modules": "all-linear",
-  "trainer.micro_forward_batch_size_per_gpu": 1,
-  "trainer.micro_train_batch_size_per_gpu": 1,
-  "trainer.max_prompt_length": 32768,
-  "generator.sampling_params.max_generate_length": 4096
-}
+```bash
+export SKYRL_DIR=/path/to/SkyRL                      # the patched checkout
+export MODEL_DIR=/models/Qwen3.8-27B                 # SkyRL's base model; the loop's base_model
+export SKYRL_STATE_DIR=/path/to/skyrl-state          # SkyRL's database and local state
+export SKYRL_BACKEND_CONFIG=$PWD/skyrl_backend_config.json
 ```
 
-The prompt and generation limits match the loop's `max_context_tokens` and `max_new_tokens`.
+Unless all of `SKYRL_DIR`, `MODEL_DIR` and `SKYRL_STATE_DIR` are set, `serve.sh` takes its paths
+from `environment.sh`, the single-node EC2 layout. In `skyrl_backend_config.json`, set
+`trainer.log_path` and `trainer.policy.model.lora.lora_sync_path` to directories on the trainer
+host. Its prompt and generation limits match the loop's `max_context_tokens` and `max_new_tokens`.
 
 ### Sampler
 
-Start the vLLM-Neuron server on Trn2 as described in its
+Add this folder's serving profile beside the shipped one, and select it and the base:
+
+```bash
+cp vllm_neuron/qwen3.8-27b.yaml vllm_neuron/qwen3.8-27b.env \
+  ../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/vllm_neuron/config/trn2.48xlarge/
+export ART_SERVING_PROFILE=qwen3.8-27b
+export ART_BASE_CHECKPOINT=/models/Qwen3.8-27B
+```
+
+Then start the vLLM-Neuron server on Trn2 with the other settings of its
 [launch instructions](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/vllm_neuron/README.md#launch-the-server).
-The shipped profile serves Qwen3.6-27B. Qwen3.8-27B has the same architecture, and the reference
-run served it with these settings:
+Qwen3.8-27B has the architecture of the shipped profile's Qwen3.6-27B
+(`Qwen3_5ForConditionalGeneration`). This profile sets what the reference run passed to vLLM: 8
+replicas of TP8 with 16 sequences each on all 64 logical cores, 64K context, prefix caching,
+in-graph NKI sampling and the run's bucket lists. Its header lists the defaults the other settings
+took. Weight refresh uses `serve.sh`'s default `delta` mode. The reference run's first start, at
+DP8 with a cold compile cache, took 54 minutes; under a systemd task limit, compile at DP1 first as
+the launch instructions describe. Start the training loop once the server answers `/health`.
 
-| Setting | Value |
-|---|---|
-| Parallelism | `tensor-parallel-size` 8, `data-parallel-size` 8 (all 64 logical cores) |
-| Sequences | `max-num-seqs` 16 per replica, 128 in total |
-| Context | `max-model-len` 65536, `max-num-batched-tokens` 2048 |
-| Cache | Prefix caching, bf16 KV cache |
-| Scheduling and sampling | Async scheduling, in-graph NKI sampling, `logprobs-mode` `processed_logprobs`, `generation-config` `vllm` |
-| `neuron_config` buckets | `num_seqs_buckets` [1, 2, 4, 8, 16]; `decode_context_length_buckets` [4096, 8192, 12288, 16384, 24576, 32768]; `num_batched_tokens_buckets` [256, 512, 1024, 2048] |
-| Refresh | `ART_WEIGHT_REFRESH_MODE=delta`, `ART_SAMPLED_LOGPROBS_ONLY=1` |
-
-Put them in a profile beside the shipped one, `config/trn2.48xlarge/qwen3.8-27b.yaml` with its
-`.env`, and select it with `ART_SERVING_PROFILE=qwen3.8-27b`. The reference run's sampler also
-used components that ART does not ship yet; see
-[Beyond this repository](#beyond-this-repository).
+The reference sampler also used a vLLM-Neuron build and a refresh worker that ART does not ship
+yet; without the worker's memory release, all-linear updates exhausted the sampler host's memory
+at the ninth refresh. See [Beyond this repository](#beyond-this-repository).
 
 ### Training loop
 
-Copy `config.tinker.json.example` and set the runtime ARN, model paths, datasets and addresses.
-`endpoint` points to the SkyRL API, which forwards sampling to Trn2. `base_model` is resolved by
-the training host and `tokenizer` by the ART client. Bind the gateway to a private address
-reachable from the Runtime's VPC, and allow its security group to reach that port. Then run,
-from this directory:
+Install the `tinker_skyrl` extra and then `tinker==0.27.2`, the client version that SkyRL
+`a6c07705` accepts (see
+[SkyRL version and patches](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/README.md#skyrl-version-and-patches)),
+separately from the Runtime's agent dependencies. Copy `config.tinker.json.example` to
+`config.tinker.json` in this folder and set the runtime ARN, model paths and addresses. `endpoint`
+points to the SkyRL API, which forwards sampling to Trn2. `base_model` is resolved by the training
+host and `tokenizer` by the ART client. Bind the gateway to a private address reachable from the
+Runtime's VPC, and allow its security group to reach that port. Each run needs a new
+`output_dir`; the loop does not start in one that already holds a `config.json`. Then run:
 
 ```bash
 python -m agentcore_rl_toolkit.backends.tinker_api.train config.tinker.json
@@ -122,26 +135,76 @@ python -m agentcore_rl_toolkit.backends.tinker_api.train config.tinker.json
   greedy (`evaluation_temperature` 0.0) on the `dev` split every 5 steps, and checkpoints are kept
   every 5 steps.
 
-A group with no reward variation produces no optimizer update; inspect `train/optimizer_steps` in
-`metrics.jsonl` and the recorded rollouts when assessing whether training occurred.
+A group with no reward variation contributes no training data, and a step in which every group
+lacks variation makes no optimizer update; inspect `train/optimizer_steps` in `metrics.jsonl` and
+the recorded rollouts when assessing whether training occurred.
 
 ## Evaluate on held-out tasks
 
-Evaluate the final checkpoint on `test_normal` (168 tasks) and `test_challenge` (417 tasks) with
-the original example's [evaluator](../strands_appworld_agent/README.md#evaluate), greedy, with
-`sampling_params = {temperature = 0.0, max_completion_tokens = 4096}`:
+The reference run evaluated the final adapter on `test_normal` (168 tasks) and `test_challenge`
+(417 tasks), merged into the base and served with stock vLLM 0.32.0 on one `p5.48xlarge`. On that
+host, in the vLLM environment with `boto3` and `peft` installed:
 
-```bash
-python evaluate.py --dataset test_normal --exp_id step20_test_normal --max_concurrent 50 --timeout 1800
-python evaluate.py --dataset test_challenge --exp_id step20_test_challenge --max_concurrent 50 --timeout 1800
-```
+1. Merge the adapter with ART's sampler preparation, which downloads it from the trainer's
+   checkpoint base:
 
-The reference run merged the step-20 adapter into the base and served it with stock vLLM 0.32.0
-on a `p5.48xlarge` (TP2 × DP4, 64K context). SkyRL's Megatron export names tensors after the full
-checkpoint (`base_model.model.model.language_model.layers.N...`). A PEFT merge into the text-only
-model expects `base_model.model.model.layers.N...`; without renaming, it matches no tensors and
-leaves the base unchanged. Task success below is the share of tasks with reward 1.0, that is, with
-every unit test passing.
+   ```bash
+   export ART_BASE_CHECKPOINT=/models/Qwen3.8-27B
+   export ART_MERGED_CHECKPOINTS_DIR=/models/merged                   # an existing directory
+   export ART_TRAINER_CHECKPOINTS_URI=s3://BUCKET/skyrl-checkpoints   # the trainer's SKYRL_CHECKPOINTS_BASE
+   export AWS_REGION=REGION
+   aws s3 ls "$ART_TRAINER_CHECKPOINTS_URI/" --recursive | grep /sampler_weights/ss | sort | tail -1
+   VERSION=MODEL_ID_ssN_seqM    # from that archive's MODEL_ID/sampler_weights/ssN_seqM.tar.gz
+   PYTHONPATH=../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving \
+     python -m skyrl_sampler.prepare "$VERSION" "/tmp/$VERSION.json" full
+   ```
+
+   SkyRL uploads an archive each time the loop saves sampler weights:
+   `<model_id>/sampler_weights/ss<N>_seq<M>.tar.gz`, where `<model_id>` is the ID SkyRL gave the
+   training run (not the base model's name), `ss0` holds the weights before training and `ss<N>`
+   those after the N-th optimizer step. The listing, sorted by upload time, ends with the final one;
+   copy its name as listed (`model_64984bc0_ss20_seq526` in the reference run). The merge writes the
+   weights, in the base's layout, to `$ART_MERGED_CHECKPOINTS_DIR/$VERSION`. It prints nothing; on
+   failure it exits with status 1, and the status file (`/tmp/$VERSION.json`) holds the error.
+
+2. Copy the base's configuration and tokenizer files there, and serve the merged checkpoint:
+
+   ```bash
+   find "$ART_BASE_CHECKPOINT" -maxdepth 1 -type f ! -name '*.safetensors' \
+     ! -name 'model.safetensors.index.json' -exec cp -t "$ART_MERGED_CHECKPOINTS_DIR/$VERSION" {} +
+   vllm serve "$ART_MERGED_CHECKPOINTS_DIR/$VERSION" --served-model-name qwen3.8-27b-appworld \
+     --trust-remote-code --language-model-only --tensor-parallel-size 2 --data-parallel-size 4 \
+     --max-model-len 65536 --max-num-seqs 16 --enable-prefix-caching --async-scheduling \
+     --generation-config vllm --enable-auto-tool-choice --tool-call-parser qwen3_coder \
+     --reasoning-parser qwen3
+   ```
+
+   The Runtime calls this server on port 8000, so allow the Runtime's security group to reach it.
+
+3. In the original example's folder, set `config.toml` as in its
+   [Evaluate](../strands_appworld_agent/README.md#evaluate) section, with this server and greedy
+   sampling without thinking:
+
+   ```toml
+   [eval]
+   base_url = "http://EVAL_SERVER_PRIVATE_IP:8000/v1"
+   model_id = "qwen3.8-27b-appworld"
+   sampling_params = {temperature = 0.0, max_completion_tokens = 4096, extra_body = {chat_template_kwargs = {enable_thinking = false}}}
+   ```
+
+   Then run:
+
+   ```bash
+   python evaluate.py --dataset test_normal --exp_id final_test_normal --max_concurrent 50 --timeout 1800
+   python evaluate.py --dataset test_challenge --exp_id final_test_challenge --max_concurrent 50 --timeout 1800
+   ```
+
+Task success below is the share of tasks with reward 1.0, that is, with every unit test passing.
+Step 1's merge maps the adapter's tensor names to the base checkpoint's, so the adapter needs no
+renaming. Another merge tool may not: SkyRL's Megatron export names tensors after the full
+vision-language checkpoint (`base_model.model.model.language_model.layers.N...`), and a PEFT merge
+into the language model alone, which expects `base_model.model.model.layers.N...`, matches no
+tensors and leaves the base unchanged.
 
 ## Reference run
 
@@ -179,17 +242,20 @@ confidence interval is −0.7 to +1.4 points (p = 0.57).
 
 ### Beyond this repository
 
-The reference run's agent, training loop, trainer and SkyRL patches are this repository's. It
-also used:
+The reference run's agent, task files, training loop, trainer settings, SkyRL patches and serving
+profile are this repository's. It also used:
 
 - **Sampler build.** A vLLM-Neuron build for Qwen3.8-27B with RL serving optimizations that are
-  not released yet (finer buckets, rollout prefix affinity and NKI kernel settings);
+  not released yet (support for the profile's finer buckets, prefix-affinity routing across
+  replicas and NKI kernel settings);
   [vllm-neuron PR #131](https://github.com/vllm-project/vllm-neuron/pull/131) is the public port.
 - **Refresh worker.** A subclass of ART's `WeightRefreshWorker` that runs the
   weight-preparation process with 96 CPU threads instead of the one it inherits from
   vLLM-Neuron's workers (preparation 90 s instead of about 310 s), and runs `gc.collect()` and
   `malloc_trim` after each stage and apply. Without the latter, all-linear updates exhausted the
   host's 2 TB of memory at the ninth refresh.
+- **GPU-only run's sampler.** ART's sampler middleware on stock vLLM, with a weight-refresh loader
+  for vLLM's CUDA workers; ART ships only the vLLM-Neuron loader.
 - **Training loop wrapper.** One warm-up sample after each checkpoint save, so that a step's 288
   first requests do not all start the same checkpoint download. The wrapper also sends each update
   as `forward_backward` requests of 8 datums; the update is the same.
