@@ -4,6 +4,7 @@ paths. The loop is constructed through verl's own ``AgentLoopBase`` against a li
 faked."""
 
 import asyncio
+import dataclasses
 import json
 import logging
 from typing import Any
@@ -444,9 +445,11 @@ async def test_no_rollout_records_without_rollout_data_dir(tmp_path, monkeypatch
 async def test_rollout_record_written_per_rollout(tmp_path):
     loop = _recording_loop(tmp_path)
     _wire_result(loop, {"reward": 0.75, "stop": "completed", "response": "x" * 2000}, drive_turns=2)
-    await loop.run({}, payload={"question": "2+2?", "gold": "4"}, uid="u1", task_id="t1", global_steps=3)
+    await loop.run({}, payload={"question": "2+2?", "gold": "4"}, uid="u1", session_id=2, task_id="t1", global_steps=3)
     [record] = _records(tmp_path)
     assert record["step"] == 3 and record["uid"] == "u1" and record["task_id"] == "t1"
+    assert record["session_id"] == 2  # verl's index in the group, not the ACR session
+    assert record["acr_session_id"] == loop.test_client.stop_session.await_args.args[0]
     assert record["score"] == 0.75 and record["error"] is None and record["num_turns"] == 2
     assert "payload" not in record  # the dataset row's, found by task_id
     assert record["result"] == {"reward": 0.75, "stop": "completed", "response": "x" * 2000}
@@ -461,3 +464,46 @@ async def test_rollout_record_written_for_rollout_without_trace(tmp_path):
         await loop.run({}, payload={"prompt": "hi"}, uid="u1")
     [record] = _records(tmp_path)
     assert record["score"] is None and "throttled" in record["error"] and record["trajectories"] == []
+
+
+async def test_rollout_record_trajectories_follow_the_output_order(tmp_path):
+    """verl's row {uid}_{session_id}_{i} is outputs[i]: the primary record moves last in both."""
+    loop = _recording_loop(tmp_path)
+    _wire_result(loop, {"reward": 1.0})
+    finish = loop._gateway.finish_session
+
+    async def forked(*args, **kwargs):
+        capture = await finish(*args, **kwargs)
+        [main] = capture.records
+        side = dataclasses.replace(main, loss_mask=[0] * (len(main.loss_mask) - 1) + [1])
+        return dataclasses.replace(capture, records=[main, side])
+
+    with patch.object(type(loop._gateway), "finish_session", side_effect=forked):
+        outputs = await loop.run({}, payload={"prompt": "hi"}, uid="u1", session_id=0)
+    [record] = _records(tmp_path)
+    assert [t["trained_tokens"] for t in record["trajectories"]] == [sum(o.response_mask) for o in outputs] == [1, 2]
+
+
+async def test_failed_record_write_only_warns(tmp_path, caplog):
+    loop = _recording_loop(tmp_path)
+    loop._record_path = str(tmp_path / "missing" / "records.jsonl")
+    _wire_result(loop, {"reward": 0.75})
+    with caplog.at_level(logging.WARNING):
+        [output] = await loop.run({}, payload={"prompt": "hi"}, uid="u1")
+    assert output.reward_score == 0.75
+    assert any("could not write rollout record" in r.message for r in caplog.records)
+
+    # without a trajectory, the rollout's own error is still the one raised
+    loop.test_client.invoke = AsyncMock(side_effect=RuntimeError("throttled"))
+    with pytest.raises(RuntimeError, match="throttled"):
+        await loop.run({}, payload={"prompt": "hi"}, uid="u1")
+
+
+async def test_concurrent_rollouts_write_whole_lines(tmp_path):
+    loops = [_recording_loop(tmp_path) for _ in range(8)]  # verl builds one agent loop per rollout
+    for loop in loops:
+        _wire_result(loop, {"reward": 1.0, "response": "x" * 200_000})
+    await asyncio.gather(
+        *(loop.run({}, payload={"prompt": "hi"}, uid="u1", session_id=i) for i, loop in enumerate(loops))
+    )
+    assert sorted(r["session_id"] for r in _records(tmp_path)) == list(range(8))
