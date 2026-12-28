@@ -238,3 +238,15 @@ See [security issue notifications](CONTRIBUTING.md#security-issue-notifications)
 ## License
 
 This project is licensed under the [Apache-2.0 License](LICENSE).
+
+## Citation
+
+If you find ART useful, please consider citing our paper:
+```bibtex
+@article{lu2026agentcore,
+  title={AgentCore RL Toolkit: Scalable and Portable Reinforcement Learning for Long-Horizon LLM Agents},
+  author={Lu, Yuzhe and Hui, Like and Luo, Youzhi and Liu, Linbo and Xiong, Siheng and Wang, Yawei and Ping, Qing and Vashchilenko, Danylo and Xu, Panpan and Huan, Jun},
+  journal={arXiv preprint arXiv:2612.31645},
+  year={2026}
+}
+```
