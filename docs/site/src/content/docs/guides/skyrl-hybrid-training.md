@@ -26,7 +26,7 @@ ART ships one: vLLM-Neuron for AWS Trainium, with an example profile for Qwen3.6
    through **SkyRL's Tinker API** on the GPU host, which trains LoRA with Megatron.
 3. SkyRL forwards each sample to the **sampling server** as `/v1/completions` with
    `model=<model_id>_<ckpt>`, over a private network with a shared API key.
-4. After each optimizer step, SkyRL exports the **LoRA adapter to S3** (about 110 MB for
+4. After each optimizer step, SkyRL exports the **LoRA adapter to S3** (about 117 MB for
    Qwen3.8-27B with rank 8 on all linear layers).
 5. The next sample names the new checkpoint. The sampling server downloads it, merges it
    into its immutable base on CPU and refreshes its resident weights before replying;

@@ -12,7 +12,7 @@ covers other sampling hardware.
 |---|---|
 | Model | Qwen3.8-27B (`Qwen/Qwen3.8-27B` on Hugging Face), bf16, thinking disabled |
 | Agent | The AppWorld example on AgentCore Runtime, one session per rollout |
-| Trainer | One `p5.48xlarge` (8 × H100): SkyRL `a6c07705` with ART's patches, Megatron TP4, LoRA rank 8 on all linear layers |
+| Trainer | One `p5.48xlarge` (8 × H100): SkyRL `a6c07705` with ART's patches, Megatron TP4 × DP2, LoRA rank 8 on all linear layers |
 | Sampler | One `trn2.48xlarge`: vLLM-Neuron, 8 replicas of TP8 with 16 sequences each, 64K context, bf16 KV cache |
 | Training data | AppWorld's `train` split (90 tasks), 4 epochs |
 | Schedule | 20 steps of 18 tasks × 16 rollouts, one optimizer step per batch: 5,760 rollouts |
@@ -23,6 +23,7 @@ covers other sampling hardware.
 | [`prepare_tasks.py`](prepare_tasks.py) | [Prepare tasks](#prepare-tasks): writes the training and `dev` task files |
 | [`skyrl_backend_config.json`](skyrl_backend_config.json) | [Trainer](#trainer): SkyRL's `SKYRL_BACKEND_CONFIG` |
 | [`vllm_neuron/qwen3.8-27b.yaml`](vllm_neuron/qwen3.8-27b.yaml), [`vllm_neuron/qwen3.8-27b.env`](vllm_neuron/qwen3.8-27b.env) | [Sampler](#sampler): the vLLM-Neuron serving profile |
+| [`agent_constraints.txt`](agent_constraints.txt) | [Deploy the agent](#deploy-the-agent): the reference image's package versions |
 | [`config.tinker.json.example`](config.tinker.json.example) | [Training loop](#training-loop): ART's loop configuration |
 
 Commands run from this folder unless a step names another.
@@ -34,6 +35,13 @@ Deploy the original example's runtime as described in its
 that can reach the ART gateway's port. If you set the Runtime's `maxLifetime`, keep it above
 `rollout_timeout` (1,800 s here); the reference run used 3,600 s. Set the deployed Runtime ARN in
 the training config.
+
+The reference image differed from the example's Dockerfile in two lines. Its `uv pip install`
+added `-c constraints.txt`, with this folder's [`agent_constraints.txt`](agent_constraints.txt)
+copied into the AppWorld example's folder as `constraints.txt` (for example `strands-agents`
+1.67.0, `openai` 3.59.0, `bedrock-agentcore` 1.25.4). It started `python -m rl_app` without
+`opentelemetry-instrument`. Make both changes to build the same image; without the constraints, the
+example's open version ranges resolve to the newest releases.
 
 ## Prepare tasks
 
@@ -82,7 +90,11 @@ export SKYRL_BACKEND_CONFIG=$PWD/skyrl_backend_config.json
 ```
 
 Unless all of `SKYRL_DIR`, `MODEL_DIR` and `SKYRL_STATE_DIR` are set, `serve.sh` takes its paths
-from `environment.sh`, the single-node EC2 layout. In `skyrl_backend_config.json`, set
+from `environment.sh`, the single-node EC2 layout. With all three set it skips that file, so set its
+runtime settings as the reference trainer had them: `CUDA_DEVICE_MAX_CONNECTIONS=1`, no `NVTE_*`
+attention variable (Megatron selects the backend and rejects a conflicting one), and Transformer
+Engine's NVIDIA libraries on `LD_LIBRARY_PATH` and `CUDNN_PATH` as the launch instructions
+describe. In `skyrl_backend_config.json`, set
 `trainer.log_path` and `trainer.policy.model.lora.lora_sync_path` to directories on the trainer
 host. Its prompt and generation limits match the loop's `max_context_tokens` and `max_new_tokens`.
 
@@ -175,8 +187,8 @@ host, in the vLLM environment with `boto3` and `peft` installed:
    vllm serve "$ART_MERGED_CHECKPOINTS_DIR/$VERSION" --served-model-name qwen3.8-27b-appworld \
      --trust-remote-code --language-model-only --tensor-parallel-size 2 --data-parallel-size 4 \
      --max-model-len 65536 --max-num-seqs 16 --enable-prefix-caching --async-scheduling \
-     --generation-config vllm --enable-auto-tool-choice --tool-call-parser qwen3_coder \
-     --reasoning-parser qwen3
+     --logprobs-mode processed_logprobs --generation-config vllm --enable-auto-tool-choice \
+     --tool-call-parser qwen3_coder --reasoning-parser qwen3
    ```
 
    The Runtime calls this server on port 8000, so allow the Runtime's security group to reach it.
@@ -195,12 +207,14 @@ host, in the vLLM environment with `boto3` and `peft` installed:
    Then run:
 
    ```bash
-   python evaluate.py --dataset test_normal --exp_id final_test_normal --max_concurrent 50 --timeout 1800
-   python evaluate.py --dataset test_challenge --exp_id final_test_challenge --max_concurrent 50 --timeout 1800
+   python evaluate.py --dataset test_normal --exp_id final_test_normal --max_concurrent 64 --timeout 1800
+   python evaluate.py --dataset test_challenge --exp_id final_test_challenge --max_concurrent 64 --timeout 1800
    ```
 
-Task success below is the share of tasks with reward 1.0, that is, with every unit test passing.
-Step 1's merge maps the adapter's tensor names to the base checkpoint's, so the adapter needs no
+The reference evaluation sent this agent the same payload and sampling settings from a workspace
+driver, 64 tasks at once, with the agent image in local containers instead of on AgentCore Runtime;
+each run used the same 1,800 s task timeout. Task success below is the share of tasks with reward
+1.0, that is, with every unit test passing. Step 1's merge maps the adapter's tensor names to the base checkpoint's, so the adapter needs no
 renaming. Another merge tool may not: SkyRL's Megatron export names tensors after the full
 vision-language checkpoint (`base_model.model.model.language_model.layers.N...`), and a PEFT merge
 into the language model alone, which expects `base_model.model.model.layers.N...`, matches no
@@ -228,8 +242,8 @@ numerical differences, so the two curves start three tasks apart.
 | `test_challenge` (417 tasks) | 48.2% | 58.4% ± 0.4 | 58.4% ± 0.7 |
 | Both (585 tasks) | 55.0% | 66.2% ± 0.2 | 66.5% ± 0.7 |
 
-The GPU sampler's 0.3-point lead on both splits is not significant: paired over tasks, its 95%
-confidence interval is −0.7 to +1.4 points (p = 0.57).
+The GPU sampler's 0.3-point lead over both splits combined is not significant: paired over tasks,
+its 95% confidence interval is −0.7 to +1.4 points (p = 0.57).
 
 | Time | Trn2 sampler | GPU sampler |
 |---|---|---|
@@ -247,7 +261,8 @@ profile are this repository's. It also used:
 
 - **Sampler build.** A vLLM-Neuron build for Qwen3.8-27B with RL serving optimizations that are
   not released yet (support for the profile's finer buckets, prefix-affinity routing across
-  replicas and NKI kernel settings);
+  replicas and decode kernels), with an NKI kernel library patched for 512-row MLP gate/up tiles
+  (bit-exact; the profile's `MLPB_*` settings);
   [vllm-neuron PR #131](https://github.com/vllm-project/vllm-neuron/pull/131) is the public port.
 - **Refresh worker.** A subclass of ART's `WeightRefreshWorker` that runs the
   weight-preparation process with 96 CPU threads instead of the one it inherits from
