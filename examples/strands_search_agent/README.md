@@ -9,10 +9,11 @@ package holds the shared web tools (`search_agent/web.py`: the AgentCore Gateway
 |---|---|---|
 | [HSCodeComp](https://github.com/AIDC-AI/Marco-Search-Agent/tree/main/Marco-DeepResearch-Family/HSCodeComp) | Classify an e-commerce product listing into its 10-digit US HTS code | `apps/hscodecomp.py` |
 | [SealQA](https://huggingface.co/datasets/vtllms/sealqa) (Seal-Hard) | Answer fact-seeking questions whose web search results conflict or mislead | `apps/sealqa.py` |
+| [LiveBrowseComp](https://huggingface.co/datasets/Forival/LiveBrowseComp) | Identify the one entity that a set of obscure clues describes | `apps/livebrowsecomp.py` |
 
 The package contains agent code, prompts, and deployment and training recipes. Public reference data (the HTS tables,
-SealQA's tasks) is downloaded from its upstream source. Training datasets, HSCodeComp's evaluation tasks and model
-checkpoints are supplied separately.
+the SealQA and LiveBrowseComp tasks) is downloaded from its upstream source. Training datasets, HSCodeComp's evaluation
+tasks and model checkpoints are supplied separately.
 
 ## Install
 
@@ -126,13 +127,37 @@ agent, the summarizer and the judge. Accuracy on the 50-task sample (1 attempt, 
 | Claude Opus 5 (high) | 70% |
 | GPT-6 Astra (high) | 74% |
 
+## LiveBrowseComp
+
+[LiveBrowseComp](https://huggingface.co/datasets/Forival/LiveBrowseComp) (335 questions): each question combines several
+obscure clues that identify one entity. The agent follows the paper's protocol: its system prompt, `search` and `visit`
+on the live web, 250 steps, 256K context, and one forced answer when either runs out. The reward is the paper's judge
+(the BrowseComp grader with gpt-oss-120b). Pages of the benchmark and its paper are blocked, and the tasks stay
+encrypted until the agent reads them.
+
+```bash
+uv pip install -e ".[livebrowsecomp]"
+python -m search_agent.livebrowsecomp.tasks data/livebrowsecomp/tasks.jsonl
+python test_local.py --benchmark livebrowsecomp --tasks data/livebrowsecomp/tasks.jsonl \
+  --model_id us.anthropic.claude-opus-5 \
+  --bedrock_fields '{"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}'
+```
+
+Deploy and evaluate as for SealQA, with `--name livebrowsecomp` and `"SEARCH_AGENT_APP":"livebrowsecomp"`. Accuracy on
+the 50-task sample (1 attempt, on AgentCore Runtime):
+
+| Model | Accuracy |
+|---|---|
+| Claude Opus 5 (high) | 36% |
+| GPT-6 Astra (high) | 48% |
+
 ## Layout
 
 ```
 apps/<benchmark>.py                the Runtime entrypoints: @app.entrypoint returns {"reward": ...}
 src/search_agent/web.py            web search through the gateway, page fetch, visit (summarized), blocklists (shared)
 src/search_agent/model.py          the invocation's model: OpenAI-compatible endpoint or Bedrock (shared)
-src/search_agent/episode.py        the episode: turn limit, context budget, infrastructure errors (shared)
+src/search_agent/episode.py        the episode: limits, forced answer, infrastructure errors (shared)
 src/search_agent/hscodecomp/
   agent.py                         the Strands agent: system prompt, tools, budget, reward
   tools.py                         the seven tools (leakage control, withholding)
@@ -140,6 +165,10 @@ src/search_agent/hscodecomp/
   models.py                        the typed invocation payload
   download_hts.py                  the HTS tables from HSCodeComp's repository (pinned, sha256-checked)
   prompts/                         the system prompt and GRI rules, translated from Chinese
+src/search_agent/livebrowsecomp/
+  agent.py, tools.py, reward.py    the paper's protocol (force-answer turn), search and visit, the official judge
+  models.py, tasks.py              the typed payload (decrypted in memory); the encrypted tasks from Hugging Face
+  prompts/                         the paper's system and force-answer prompts, the BrowseComp grader template
 src/search_agent/sealqa/
   agent.py, tools.py, reward.py    the agent (no system prompt), search and visit, the official grader
   models.py, tasks.py              the typed payload; the tasks from Hugging Face (pinned revision)
