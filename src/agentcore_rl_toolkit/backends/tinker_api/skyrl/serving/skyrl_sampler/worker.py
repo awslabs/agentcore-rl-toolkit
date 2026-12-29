@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import gc
 import os
 import socket
 import time
@@ -33,6 +35,19 @@ def delta_subset(sources: dict[str, list[str]], names: set[str]) -> dict[str, li
         missing = sorted(names - covered)
         raise ValueError(f"Delta tensors do not fill whole parameters: {missing[:4]}")
     return subset
+
+
+def release_host_memory(trim: bool = True) -> None:
+    """Free host memory a refresh no longer uses; ``trim`` also returns free glibc heap pages to the kernel.
+
+    Staging builds per-call loader classes (``neuron._run_load_weights``). A class is always in a
+    reference cycle, so only a full collection frees it and the staged shard its methods reference,
+    and glibc keeps freed heap pages until ``malloc_trim``. Measurements: ``serving/vllm_neuron/README.md``.
+    """
+    gc.collect()
+    malloc_trim = getattr(ctypes.CDLL(None), "malloc_trim", None) if trim else None  # glibc only
+    if malloc_trim is not None:
+        malloc_trim(0)
 
 
 def reset_text_only_encoder_cache(worker: WeightRefreshWorker) -> None:
@@ -169,6 +184,7 @@ class WeightRefreshWorker:
         """Load this worker's shard of ``version`` to CPU and check it; runs after requests are paused."""
         import torch
 
+        release_host_memory()  # What an earlier refresh or failed staging left, before this shard adds its own.
         # This node's copy, written by prepare_checkpoint.
         checkpoint = str(version_dir(self.settings().merged_dir, version))
         model = self.resident_model()
@@ -195,6 +211,7 @@ class WeightRefreshWorker:
             if delta and not torch.isfinite(tensor).all().item():
                 raise ValueError(f"Nonfinite checkpoint parameter: {name}")
         self._art_staged = (version, source, delta)
+        release_host_memory(trim=False)  # This call's loader classes, which still hold the shard before any cast.
         return self.acknowledgement(
             version,
             mode="delta" if delta else "full",
@@ -224,9 +241,12 @@ class WeightRefreshWorker:
         self._art_staged = None
         # A full refresh rewrites every parameter, so nothing is left from earlier deltas.
         self._art_delta_parameters = frozenset(source) if delta else frozenset()
+        parameters = len(source)
+        del source  # Its last reference outside the cycles release_host_memory collects.
+        release_host_memory()
         return self.acknowledgement(
             version,
             changed_parameters=changed,
-            parameters=len(source),
+            parameters=parameters,
             apply_seconds=time.monotonic() - started,
         )

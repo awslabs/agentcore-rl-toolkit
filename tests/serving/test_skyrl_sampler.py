@@ -1,6 +1,7 @@
 """Checkpoint integrity and all-replica acknowledgements are activation invariants."""
 
 import asyncio
+import gc
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import sys
 import tarfile
 import threading
 import types
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -719,6 +721,40 @@ def test_worker_rejects_a_resident_model_without_load_weights(tmp_path):
         worker.stage_checkpoint(tmp_path.name)
     with pytest.raises(LookupError, match="SkyRL"):
         worker.stage_checkpoint("../escape")
+
+
+def test_release_host_memory_frees_what_reference_cycles_hold():
+    class Shard:
+        pass
+
+    gc.disable()  # Only release_host_memory may collect here.
+    try:
+        shard = Shard()
+        held = weakref.ref(shard)
+        type("Loader", (), {"shard": shard})  # A class is always in a reference cycle, like neuron's loader classes.
+        del shard
+        assert held() is not None
+        rworker.release_host_memory()
+        assert held() is None
+    finally:
+        gc.enable()
+
+
+def test_a_refresh_releases_host_memory_before_and_after_staging_and_after_applying(monkeypatch, tmp_path):
+    torch = pytest.importorskip("torch")
+    released = []
+    monkeypatch.setattr(rworker, "release_host_memory", lambda trim=True: released.append(trim))
+    resident, shard = torch.nn.Linear(2, 2, bias=False), {"weight": torch.ones(2, 2)}
+    (tmp_path / "model_ab_step-1").mkdir()
+    worker = rworker.WeightRefreshWorker()
+    worker.rank, worker._art_settings = 0, SimpleNamespace(merged_dir=str(tmp_path))
+    worker.resident_model = lambda: resident
+    worker.loader = SimpleNamespace(empty_copy=lambda model: None, load_full=lambda staged, checkpoint: shard)
+    assert worker.stage_checkpoint("model_ab_step-1")["mode"] == "full"
+    assert released == [True, False]  # Collect and trim before staging; collect after it.
+    assert worker.apply_checkpoint("model_ab_step-1")["parameters"] == 1
+    assert released == [True, False, True] and worker._art_staged is None
+    assert torch.equal(resident.weight, shard["weight"])
 
 
 def test_api_key_is_checked_before_a_new_model_name_starts_a_refresh(monkeypatch, tmp_path):
