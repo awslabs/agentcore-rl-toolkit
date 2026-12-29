@@ -110,18 +110,26 @@ export ART_BASE_CHECKPOINT=/models/Qwen3.8-27B
 ```
 
 Then start the vLLM-Neuron server on Trn2 with the other settings of its
-[launch instructions](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/vllm_neuron/README.md#launch-the-server).
+[launch instructions](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/vllm_neuron/README.md#launch-the-server),
+from the serving folder's
+[container image](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/vllm_neuron/README.md#container-image);
+copy the profile before building the image, so that the image includes it. The image builds
+vLLM-Neuron from
+[vllm-project/vllm-neuron#131](https://github.com/vllm-project/vllm-neuron/pull/131) at `b3dc962`
+on Neuron SDK 2.34.1.
 Qwen3.8-27B has the architecture of the shipped profile's Qwen3.6-27B
 (`Qwen3_5ForConditionalGeneration`). This profile sets what the reference run passed to vLLM: 8
 replicas of TP8 with 16 sequences each on all 64 logical cores, 64K context, prefix caching,
 in-graph NKI sampling and the run's bucket lists. Its header lists the defaults the other settings
 took. Weight refresh uses `serve.sh`'s default `delta` mode. The reference run's first start, at
-DP8 with a cold compile cache, took 54 minutes; under a systemd task limit, compile at DP1 first as
-the launch instructions describe. Start the training loop once the server answers `/health`.
+DP8 with a cold compile cache, took 54 minutes, and the container image's took 52 minutes on a new
+`trn2.48xlarge`; under a systemd task limit, compile at DP1 first as the launch instructions
+describe. Start the training loop once the server answers `/health`.
 
-The reference sampler also used a vLLM-Neuron build and a refresh worker that ART does not ship
-yet; without the worker's memory release, all-linear updates exhausted the sampler host's memory
-at the ninth refresh. See [Beyond this repository](#beyond-this-repository).
+The reference sampler also used a refresh worker that ART does not ship yet
+([#278](https://github.com/awslabs/agentcore-rl-toolkit/pull/278)); without the worker's memory
+release, all-linear updates exhausted the sampler host's memory at the ninth refresh. See
+[Beyond this repository](#beyond-this-repository).
 
 ### Training loop
 
@@ -259,16 +267,17 @@ its 95% confidence interval is −0.7 to +1.4 points (p = 0.57).
 The reference run's agent, task files, training loop, trainer settings, SkyRL patches and serving
 profile are this repository's. It also used:
 
-- **Sampler build.** A vLLM-Neuron build for Qwen3.8-27B with RL serving optimizations that are
-  not released yet (support for the profile's finer buckets, prefix-affinity routing across
-  replicas and decode kernels), with an NKI kernel library patched for 512-row MLP gate/up tiles
-  (bit-exact; the profile's `MLPB_*` settings);
-  [vllm-neuron PR #131](https://github.com/vllm-project/vllm-neuron/pull/131) is the public port.
+- **Sampler build.** vLLM-Neuron `60c81c9` (vLLM 0.32) with an NKI kernel library patched for
+  512-row MLP gate/up tiles (bit-exact; the profile's `MLPB_*` settings). That vLLM-Neuron tree is
+  in [vllm-neuron PR #131](https://github.com/vllm-project/vllm-neuron/pull/131), whose head
+  `b3dc962`, the container image's build, adds a fix that keeps this profile's batch limits under
+  `--config` and a tutorial. The image has the released kernel library.
 - **Refresh worker.** A subclass of ART's `WeightRefreshWorker` that runs the
   weight-preparation process with 96 CPU threads instead of the one it inherits from
   vLLM-Neuron's workers (preparation 90 s instead of about 310 s), and runs `gc.collect()` and
   `malloc_trim` after each stage and apply. Without the latter, all-linear updates exhausted the
   host's 2 TB of memory at the ninth refresh.
+  [#278](https://github.com/awslabs/agentcore-rl-toolkit/pull/278) adds both to ART's worker.
 - **GPU-only run's sampler.** ART's sampler middleware on stock vLLM, with a weight-refresh loader
   for vLLM's CUDA workers; ART ships only the vLLM-Neuron loader.
 - **Training loop wrapper.** One warm-up sample after each checkpoint save, so that a step's 288
