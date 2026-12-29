@@ -8,38 +8,31 @@ tables and the ruling corpus (data/hscodecomp/).
 """
 
 import argparse
+import importlib
 import json
 from pathlib import Path
 
-from search_agent.hscodecomp import agent as hscodecomp_agent
-from search_agent.livebrowsecomp import agent as livebrowsecomp_agent
-from search_agent.sealqa import agent as sealqa_agent
-
-BENCHMARKS = {  # benchmark -> run(payload)
-    "hscodecomp": hscodecomp_agent.run,
-    "livebrowsecomp": livebrowsecomp_agent.run,
-    "sealqa": sealqa_agent.run,
-}
+BENCHMARKS = ("hscodecomp", "livebrowsecomp", "sealqa", "widesearch")
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--benchmark", default="hscodecomp", choices=sorted(BENCHMARKS))
-    parser.add_argument("--tasks", type=Path, required=True, help="JSONL of task payloads (task_id, question, gold)")
+    parser.add_argument("--benchmark", default="hscodecomp", choices=BENCHMARKS)
+    parser.add_argument("--tasks", type=Path, required=True, help="JSONL of task payloads")
     parser.add_argument("--model_id", required=True)
     parser.add_argument("--base_url", help="OpenAI-compatible endpoint; without it, model_id is a Bedrock model")
     parser.add_argument("--bedrock_fields", type=json.loads, help="additionalModelRequestFields of a Bedrock model")
     args = parser.parse_args()
     config = {"model_id": args.model_id, "base_url": args.base_url, "bedrock_fields": args.bedrock_fields}
-    run = BENCHMARKS[args.benchmark]
+    run = importlib.import_module(f"search_agent.{args.benchmark}.agent").run
     for task in (json.loads(line) for line in args.tasks.read_text().splitlines() if line.strip()):
         result = run({**task, "_config": config})
         print(
             json.dumps(
                 {
                     "task_id": task["task_id"],
-                    "gold": task["gold"],
-                    **{k: result[k] for k in ("reward", "stop", "turns")},
+                    "gold": task.get("gold"),
+                    **{k: result[k] for k in ("reward", "metrics", "stop", "turns") if k in result},
                 }
             )
         )

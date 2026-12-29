@@ -1,11 +1,13 @@
 """Evaluate a search agent on AgentCore Runtime through background HTTP invocations.
 
 One invocation per (task, repeat) of a JSONL file of payloads; records go to OUTPUT_DIR/EXP_ID.jsonl. The
-reported metric is the mean reward, avg@repeats.
+reported metric is the mean reward, avg@repeats (accuracy, or item F1 for WideSearch), and the mean of each of the
+result's `metrics`.
 """
 
 import argparse
 import asyncio
+import collections
 import json
 import logging
 import math
@@ -68,7 +70,7 @@ async def evaluate(args, jobs, result_path):
             record["elapsed"] = time.monotonic() - started
             return record
 
-    rewards, refusals = [], 0
+    rewards, metrics, refusals = [], collections.Counter(), 0
     try:
         async with asyncio.TaskGroup() as group:
             futures = [group.create_task(run_one(task, repeat)) for task, repeat in jobs]
@@ -76,6 +78,7 @@ async def evaluate(args, jobs, result_path):
                 record = await future
                 if record["success"]:
                     rewards.append(record["reward"])
+                    metrics.update(record["result"].get("metrics") or {})
                     refusals += record["result"].get("stop") == "refusal"
                 with open(result_path, "a") as stream:
                     stream.write(json.dumps(record) + "\n")
@@ -92,8 +95,10 @@ async def evaluate(args, jobs, result_path):
     finally:
         await close_shared_agentcore_clients()
     logger.info("Successful invocations: %d/%d", len(rewards), len(jobs))
-    logger.info("Accuracy (failed invocations count as 0): %.4f", sum(rewards) / len(jobs) if jobs else 0.0)
-    logger.info("Accuracy over successful invocations: %.4f", sum(rewards) / len(rewards) if rewards else 0.0)
+    logger.info("Mean reward (failed invocations count as 0): %.4f", sum(rewards) / len(jobs) if jobs else 0.0)
+    logger.info("Mean reward over successful invocations: %.4f", sum(rewards) / len(rewards) if rewards else 0.0)
+    for name, total in metrics.items():
+        logger.info("Mean %s (failed invocations count as 0): %.4f", name, total / len(jobs))
     logger.info("Refusals (scored 0): %d", refusals)
     logger.info("Total time=%.1fs results=%s", time.monotonic() - benchmark_start, result_path)
 
@@ -123,7 +128,7 @@ def main():
         default=eval_config.get("sampling_params"),
         help="Sampling parameters as JSON (e.g. '{\"temperature\": 0.7}')",
     )
-    parser.add_argument("--tasks", type=Path, required=True, help="JSONL of task payloads (task_id, question, gold)")
+    parser.add_argument("--tasks", type=Path, required=True, help="JSONL of task payloads")
     parser.add_argument("--repeats", type=int, default=1, help="invocations per task (avg@repeats)")
     parser.add_argument("--exp_id", default="eval_async", help="Experiment ID for organizing results")
     parser.add_argument("--max_concurrent", type=int, default=32, help="Max concurrent ACR sessions")
