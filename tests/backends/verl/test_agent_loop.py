@@ -466,6 +466,29 @@ async def test_rollout_record_written_for_rollout_without_trace(tmp_path):
     assert record["score"] is None and "throttled" in record["error"] and record["trajectories"] == []
 
 
+async def test_rollout_record_written_for_missing_reward(tmp_path):
+    loop = _recording_loop(tmp_path)
+    _wire_result(loop, {"stop": "completed"})
+    with pytest.raises(ValueError, match="finite scalar"):
+        await loop.run({}, payload={"prompt": "hi"}, uid="u1")
+    [record] = _records(tmp_path)
+    assert record["score"] is None and "finite scalar" in record["error"]
+    assert record["result"]["stop"] == "completed" and record["num_turns"] == 1
+    assert len(record["trajectories"]) == 1
+
+
+@pytest.mark.parametrize(
+    "result, error", [(["not", "an", "object"], "RolloutContractError"), ({"reward": "invalid"}, "ValidationError")]
+)
+async def test_rollout_record_written_for_broken_contract(tmp_path, result, error):
+    loop = _recording_loop(tmp_path)
+    _wire_result(loop, result)
+    with pytest.raises(ValueError):
+        await loop.run({}, payload={"prompt": "hi"}, uid="u1")
+    [record] = _records(tmp_path)
+    assert record["score"] is None and record["error"].startswith(error) and record["trajectories"] == []
+
+
 async def test_rollout_record_trajectories_follow_the_output_order(tmp_path):
     """verl's row {uid}_{session_id}_{i} is outputs[i]: the primary record moves last in both."""
     loop = _recording_loop(tmp_path)

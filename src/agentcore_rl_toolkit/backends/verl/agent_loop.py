@@ -226,7 +226,9 @@ class AgentCoreAgentLoop(AgentLoopBase):
                     dump = await session.run(task)
             result = dump.task_output or {}
             error = dump.exception
-        except (RolloutContractError, ValidationError):
+        except (RolloutContractError, ValidationError) as e:
+            elapsed = time.monotonic() - start
+            await self._record_rollout(kwargs, sid, result, f"{type(e).__name__}: {e}", None, None, elapsed)
             raise
         except asyncio.TimeoutError:
             error = f"rollout timed out after {self.max_rollout_time}s"
@@ -247,7 +249,11 @@ class AgentCoreAgentLoop(AgentLoopBase):
             await self._warn_if_static_session_capture(sid)
             raise RuntimeError(f"ACR rollout produced no trainable trajectory (sid={sid}): {reason}")
 
-        reward = self._resolve_reward(result, error, sid)
+        try:
+            reward = self._resolve_reward(result, error, sid)
+        except ValueError as e:
+            await self._record_rollout(kwargs, sid, result, str(e), None, num_turns, elapsed, records)
+            raise
 
         # v1's staleness metrics do int(tag["min_global_steps"]) — the tags must
         # always be real ints. The engine's extra_fields carry them for turns it
@@ -293,7 +299,8 @@ class AgentCoreAgentLoop(AgentLoopBase):
         verl's own dump cannot see: rollouts of groups that group filtering drops, rollouts that produced no
         trajectory, and the agent's result and error. trajectories[i] is the row {uid}_{session_id}_{i} of verl's
         dump: the trace record's tokens decoded, with the number of trained tokens. The score is None for a rollout
-        without a trajectory. A failed write only logs a warning: verl would drop the whole group on an exception."""
+        that raises: no trajectory, an invalid reward or a broken agent contract. A failed write only logs a warning:
+        verl would drop the whole group on an exception."""
         if not self._record_path:
             return
         record = {
