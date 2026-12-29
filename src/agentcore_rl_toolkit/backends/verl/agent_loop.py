@@ -15,8 +15,12 @@ sub-agent forks), which only the v1 TransferQueue path consumes.
 """
 
 import asyncio
+import json
 import logging
 import math
+import os
+import socket
+import threading
 import time
 import uuid
 from typing import Any
@@ -38,6 +42,9 @@ from agentcore_rl_toolkit.rollout_session.factory import make_session
 from .gateway_host import GatewayHandle, get_or_start_gateway
 
 logger = logging.getLogger(__name__)
+
+# verl builds one agent loop per rollout, and all of a worker process append to one record file.
+_record_lock = threading.Lock()
 
 
 def _extract_agent_reward(result: dict) -> float:
@@ -122,6 +129,14 @@ class AgentCoreAgentLoop(AgentLoopBase):
         # without a signature change. Reward semantics: see the README.
         self.reward_mode = reward_mode
         self._rei_defaults = {str(k): float(v) for k, v in (reward_extra_info_defaults or {}).items()}
+        # With verl's trainer.rollout_data_dir: every rollout as a JSON line next to verl's own dump (_record_rollout),
+        # one file per worker process.
+        self._record_path = None
+        rollout_data_dir = self.config.trainer.get("rollout_data_dir")
+        if rollout_data_dir:
+            record_dir = os.path.join(rollout_data_dir, "agent_loop")
+            os.makedirs(record_dir, exist_ok=True)
+            self._record_path = os.path.join(record_dir, f"{socket.gethostname()}-{os.getpid()}.jsonl")
         # verl already derives its `reward` validation metric from rm_scores.
         self._rei_defaults.pop("reward", None)
         self._reward_thresholds = {str(k): float(v) for k, v in (reward_thresholds or {}).items()}
@@ -211,7 +226,9 @@ class AgentCoreAgentLoop(AgentLoopBase):
                     dump = await session.run(task)
             result = dump.task_output or {}
             error = dump.exception
-        except (RolloutContractError, ValidationError):
+        except (RolloutContractError, ValidationError) as e:
+            elapsed = time.monotonic() - start
+            await self._record_rollout(kwargs, sid, result, f"{type(e).__name__}: {e}", None, None, elapsed)
             raise
         except asyncio.TimeoutError:
             error = f"rollout timed out after {self.max_rollout_time}s"
@@ -227,11 +244,16 @@ class AgentCoreAgentLoop(AgentLoopBase):
         elapsed = time.monotonic() - start
 
         if not records:
-            await self._warn_if_static_session_capture(sid)
             reason = error or "no model turns were captured"
+            await self._record_rollout(kwargs, sid, result, reason, None, num_turns, elapsed)
+            await self._warn_if_static_session_capture(sid)
             raise RuntimeError(f"ACR rollout produced no trainable trajectory (sid={sid}): {reason}")
 
-        reward = self._resolve_reward(result, error, sid)
+        try:
+            reward = self._resolve_reward(result, error, sid)
+        except ValueError as e:
+            await self._record_rollout(kwargs, sid, result, str(e), None, num_turns, elapsed, records)
+            raise
 
         # v1's staleness metrics do int(tag["min_global_steps"]) — the tags must
         # always be real ints. The engine's extra_fields carry them for turns it
@@ -262,6 +284,8 @@ class AgentCoreAgentLoop(AgentLoopBase):
             # (most-trained) record last, keeping tree order otherwise.
             primary = max(range(len(records)), key=lambda i: sum(records[i].loss_mask))
             records.append(records.pop(primary))
+        # After the reordering, so that trajectories[i] is verl's row {uid}_{session_id}_{i}.
+        await self._record_rollout(kwargs, sid, result, error, reward, num_turns, elapsed, records)
 
         shared_extra["reward_extra_info"] = self._reward_extra_info(result, reward)
 
@@ -269,6 +293,41 @@ class AgentCoreAgentLoop(AgentLoopBase):
             self._record_to_output(r, i, reward, num_turns, shared_extra, elapsed) for i, r in enumerate(records)
         ]
         return outputs
+
+    async def _record_rollout(self, kwargs, sid, result, error, reward, num_turns, elapsed, records=()) -> None:
+        """With trainer.rollout_data_dir: one JSON line per rollout, written in the agent loop, so it also covers what
+        verl's own dump cannot see: rollouts of groups that group filtering drops, rollouts that produced no
+        trajectory, and the agent's result and error. trajectories[i] is the row {uid}_{session_id}_{i} of verl's
+        dump: the trace record's tokens decoded, with the number of trained tokens. The score is None for a rollout
+        that raises: no trajectory, an invalid reward or a broken agent contract. A failed write only logs a warning:
+        verl would drop the whole group on an exception."""
+        if not self._record_path:
+            return
+        record = {
+            "step": int(kwargs.get("global_steps", 0)),
+            "uid": kwargs.get("uid"),
+            "task_id": kwargs.get("task_id"),
+            "session_id": kwargs.get("session_id"),  # verl's: the rollout's index in its group
+            "acr_session_id": sid,
+            "score": reward,
+            "error": error,
+            "num_turns": num_turns,
+            "seconds": round(elapsed, 1),
+            "result": result,
+            "trajectories": [
+                {"text": self.tokenizer.decode(list(r.token_ids)), "trained_tokens": sum(r.loss_mask)} for r in records
+            ],
+        }
+        line = json.dumps(record, default=str) + "\n"
+
+        def write() -> None:
+            with _record_lock, open(self._record_path, "a") as f:
+                f.write(line)
+
+        try:
+            await asyncio.to_thread(write)
+        except OSError as e:
+            logger.warning("could not write rollout record to %s (sid=%s): %s", self._record_path, sid, e)
 
     def _reward_extra_info(self, result: dict[str, Any] | None, reward: float) -> dict:
         info: dict[str, float] = dict(self._rei_defaults)

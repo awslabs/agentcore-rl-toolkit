@@ -40,12 +40,13 @@ def make_trainer_config(
     prompt_length: int = 64,
     response_length: int = 32,
     max_model_len: int | None = 128,
+    rollout_data_dir: str | None = None,
 ) -> DictConfigWrap:
     """The slice of verl's trainer config AgentLoopBase + AgentCoreAgentLoop read."""
     return DictConfigWrap(
         OmegaConf.create(
             {
-                "trainer": {"use_v1": use_v1},
+                "trainer": {"use_v1": use_v1, "rollout_data_dir": rollout_data_dir},
                 "actor_rollout_ref": {
                     "model": {"path": "test/model"},
                     "rollout": {
