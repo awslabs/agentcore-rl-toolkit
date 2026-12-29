@@ -25,23 +25,25 @@ recorded in the path and each file's header rather than as a key.
 | `trn2.48xlarge` | Qwen3.6-27B | TP8 / DP8, async scheduling, in-graph NKI sampling | 8 (64 total) | 65,536 | Enabled |
 
 The profile uses all 64 logical cores (`NEURON_VISIBLE_DEVICES=0-63`) with
-`NEURON_PLATFORM_TARGET_OVERRIDE=trn2` and vLLM-Neuron's default LNC2. Each
+`NEURON_PLATFORM_TARGET_OVERRIDE=trn2` and LNC2, vLLM-Neuron's default for this model. Each
 replica is TP8, so a smaller allocation can lower `data-parallel-size` and
 `data-parallel-size-local` with `NEURON_VISIBLE_DEVICES` covering TP × DP cores
 (`serve.sh` refuses to start when the counts differ); the compiled graphs are per replica and
 are reused. It requires a vLLM-Neuron build with
-Qwen3.6 support (validated: `qwen36-trn2` at `76ca872`, vLLM 0.24.0, NeuronX Compiler
-2.28.7631.0). In-graph sampling rejects top-k and top-p filtering, including the
+Qwen3.6 support (validated: the [container image](#container-image)'s vLLM-Neuron, vLLM 0.32.0,
+Neuron SDK 2.34.1). In-graph sampling rejects top-k and top-p filtering, including the
 model's `generation_config.json` defaults, so requests must send `top_k: -1` and
 `top_p: 1.0`; SkyRL's external client does. It also returns only each sampled token's logprob,
 so the profile's `.env` sets `ART_SAMPLED_LOGPROBS_ONLY=1`: completion requests for one logprob
 per token (SkyRL sends `logprobs: true`) are sent as `logprobs: 0`, and requests for more are
 rejected with HTTP 400.
 
-The first start compiles the graphs (about 18 minutes at DP1). Compile with one replica
-(`NEURON_VISIBLE_DEVICES=0-7`, extra arguments `--data-parallel-size 1
---data-parallel-size-local 1`) and then start DP8 from the cache: eight replicas
-compiling at once exceeded a 32,768-task systemd limit. Keep the compile cache.
+The first start compiles and warms up the graphs: 28 minutes at DP8 with the
+[container image](#container-image) on a new `trn2.48xlarge`. Where the host's task limit is
+lower than the DLAMI's (eight replicas compiling at once exceeded a 32,768-task systemd limit with
+an earlier build), compile with one replica (`NEURON_VISIBLE_DEVICES=0-7`, extra arguments
+`--data-parallel-size 1 --data-parallel-size-local 1`) and then start DP8 from the cache. Keep the
+compile cache.
 
 Select the profile matching the actual checkpoint. Changing `--model` or
 `ART_BASE_CHECKPOINT` does not select a different YAML automatically. The startup
@@ -78,12 +80,15 @@ binds to `VLLM_NEURON_BIND_HOST`, default `127.0.0.1`; any other address require
 `VLLM_API_KEY`, which vLLM and ART's middleware both enforce, and which the trainer sends
 as `SKYRL_EXTERNAL_INFERENCE_API_KEY` (see
 [Network and permissions](../README.md#network-and-permissions)). Missing or invalid
-settings stop the launch.
+settings stop the launch. On an instance launched without EFA interfaces, also set
+`NEURON_SKIP_EFA_AFFINITY=1`: vLLM-Neuron otherwise looks up each worker's EFA device for its
+CPU affinity and stops at startup with `No EFA device found`.
 
 The compile cache defaults to `~/.cache/art-inference/<instance-type>/<profile>`; set
 `NEURON_LIBTORCH_CACHE_ROOT` to reuse an existing one, and keep it stable across restarts.
-With a warm compile cache, startup took about 10 minutes. By default each refresh writes only
-the tensors the adapter changes (about 3.4 GB for rank-8 q/k/v/o LoRA on Qwen3.6-27B) under
+With a warm compile cache, startup still warms up every graph: 25 minutes with the container
+image. By default each refresh writes only the tensors the adapter changes (about 3.4 GB for
+rank-8 q/k/v/o LoRA on Qwen3.6-27B) under
 `ART_MERGED_CHECKPOINTS_DIR`; `ART_WEIGHT_REFRESH_MODE=full` writes a complete merged checkpoint
 (about 51 GB) instead. A full merge rewrites only the shards that hold adapter targets and hard-links
 the others from the base, which works only when `ART_BASE_CHECKPOINT` and `ART_MERGED_CHECKPOINTS_DIR`
@@ -133,13 +138,16 @@ rollouts run longer receive more of their turns.
 
 Every node must serve identical weights for each version, so it needs the same Neuron
 runtime, compiler, Python packages, vLLM-Neuron build, ART source and base checkpoint
-revision. [`Dockerfile`](Dockerfile) builds that environment: the validated Neuron
-SDK 2.33.0 runtime, [`requirements.lock`](requirements.lock) (the DLAMI's vLLM 0.29.0 environment
-with ART's merge dependencies, Python 3.12), vLLM-Neuron from
+revision. [`Dockerfile`](Dockerfile) builds that environment on AWS's vLLM-Neuron container for
+Neuron SDK 2.34.1 (`public.ecr.aws/neuron/pytorch-inference-vllm-neuronx`, tag
+`0.32.0.1.4.0-neuronx-py314-sdk2.34.1-ubuntu26.04`, pinned by digest: the Neuron runtime, compiler
+and vLLM 0.32.0 on Python 3.14). It replaces the container's vLLM-Neuron with
 [vllm-project/vllm-neuron#131](https://github.com/vllm-project/vllm-neuron/pull/131) at its head
-commit `178ec60`, and the serving folder, with `serve.sh` as the entrypoint. BuildKit fetches
-that commit from GitHub; `--build-arg VLLM_NEURON_REPO=... --build-arg VLLM_NEURON_COMMIT=<sha>`
-selects another, and `--build-context vllm-neuron-src=/path/to/vllm-neuron` uses a local checkout.
+commit `b3dc962` (the code the hybrid training example's sampler ran, plus a fix that keeps the
+serving profile's batch limits), and adds ART's merge dependencies (peft 0.18.1, accelerate 1.15.0)
+and the serving folder, with `serve.sh` as the entrypoint. BuildKit fetches that commit from
+GitHub; `--build-arg VLLM_NEURON_REPO=... --build-arg VLLM_NEURON_COMMIT=<sha>` selects another,
+and `--build-context vllm-neuron-src=/path/to/vllm-neuron` uses a local checkout.
 Build with the serving folder as the context, and push the image to a registry the nodes can
 read. Then run every node from the same image digest:
 
@@ -162,9 +170,9 @@ settings from [Launch the server](#launch-the-server) and [Multiple nodes](#mult
 with `-e`. Host networking keeps the loopback bind and the nodes' engine coordination
 ports unchanged, and lets the container read the instance role's credentials through
 IMDSv2 (whose default hop limit of 1 rejects requests from a bridged container). The
-host still provides the Neuron driver, which runs in the kernel: the image was assembled from
-the `trn2.48xlarge` DLAMI "Deep Learning AMI Neuron PyTorch Inference vLLM 0.29.0.1.2.0
-(Ubuntu 24.04) SDK 2.33.0", whose driver is `aws-neuronx-dkms` 2.31.7.0.
+host still provides the Neuron driver, which runs in the kernel: the image was validated on a
+`trn2.48xlarge` from the DLAMI "Deep Learning AMI Neuron PyTorch Inference vLLM 0.32.0.1.4.0
+(Ubuntu 24.04)" (Neuron SDK 2.34.1), whose driver is `aws-neuronx-dkms` 2.32.27.0.
 
 ## Resident checkpoint refresh
 
@@ -207,4 +215,9 @@ noise. With SkyRL Megatron LoRA and delta refresh, four steps on one node: refre
 about 18 s (14 s preparing, 4 s refreshing), with the same logprob agreement. On two
 `trn2.48xlarge` nodes (TP8 × DP16, one API server), four steps: requests spread evenly across
 the 16 replicas, each refresh (about 18 s) prepared once per node with all 128 workers
-acknowledging, and logprobs differed from the trainer's by about 0.005 on average.
+acknowledging, and logprobs differed from the trainer's by about 0.005 on average. With the
+[container image](#container-image) (`b3dc962`) on a new `trn2.48xlarge` from the SDK 2.34.1
+DLAMI, without EFA and with checkpoints from a local S3 stand-in: SkyRL-shaped requests returned
+one finite logprob per token, `top_k: 20` got HTTP 400 while the engines kept serving, and a delta
+refresh to an all-linear rank-8 adapter of Qwen3.8-27B (same architecture) took 323 s, 278 s of
+it in the CPU merge, with all 64 workers applying it and the replaced version then getting 409.
