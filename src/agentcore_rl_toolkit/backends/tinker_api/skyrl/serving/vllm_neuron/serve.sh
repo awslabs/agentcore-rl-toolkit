@@ -7,6 +7,7 @@
 #   where SkyRL uploads each LoRA adapter).
 # Optional: ART_WEIGHT_REFRESH_MODE (delta|full; default delta),
 #   ART_SAMPLED_LOGPROBS_ONLY (0|1; set by profiles whose sampler returns only sampled-token logprobs),
+#   ART_PREPARE_THREADS (OpenMP threads of the node's merge; default half the CPUs),
 #   ART_INSTANCE_TYPE (trn2.48xlarge),
 #   ART_SERVING_PROFILE (qwen3.6-27b), ART_MODEL_VERSION (initial), VLLM_NEURON_BIND_HOST
 #   (127.0.0.1; a private address requires VLLM_API_KEY), VLLM_NEURON_PORT (8000),

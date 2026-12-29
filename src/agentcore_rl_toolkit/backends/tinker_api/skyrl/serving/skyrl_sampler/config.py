@@ -26,6 +26,10 @@ class Settings:
     # For serving profiles whose sampler returns only each sampled token's logprob; see
     # middleware.prepare_request.
     sampled_logprobs_only: bool
+    # OpenMP threads of the preparation child, which would otherwise inherit the worker's (one on
+    # vLLM-Neuron). Default: half the CPUs, one per physical core on trn2.48xlarge (the merge was
+    # slower on all 192 hardware threads, and the engines keep serving while it runs).
+    prepare_threads: int
 
 
 def is_model_name(name: object) -> bool:
@@ -52,12 +56,16 @@ def load_settings(environ: Mapping[str, str] = os.environ) -> Settings:
         raise ValueError("ART_SAMPLED_LOGPROBS_ONLY must be 0 or 1")
     trainer_checkpoints_uri = environ["ART_TRAINER_CHECKPOINTS_URI"]
     s3_location(trainer_checkpoints_uri)
+    prepare_threads = environ.get("ART_PREPARE_THREADS") or str(max(1, (os.cpu_count() or 1) // 2))
+    if not prepare_threads.isdecimal() or int(prepare_threads) < 1:
+        raise ValueError("ART_PREPARE_THREADS must be a positive integer")
     return Settings(
         merged_dir=str(Path(environ["ART_MERGED_CHECKPOINTS_DIR"]).resolve(strict=True)),
         base_checkpoint=str(Path(environ["ART_BASE_CHECKPOINT"]).resolve(strict=True)),
         trainer_checkpoints_uri=trainer_checkpoints_uri,
         mode=mode,
         sampled_logprobs_only=sampled_logprobs_only == "1",
+        prepare_threads=int(prepare_threads),
     )
 
 

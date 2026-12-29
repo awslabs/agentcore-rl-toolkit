@@ -116,7 +116,7 @@ class WeightRefreshWorker:
         """
         self.supply_encoder_cache_reset()
         if self._art_preparation is None and self.leads_node():
-            self._art_preparation = NodePreparation()
+            self._art_preparation = NodePreparation(self.settings().prepare_threads)
         status = node_status(self.settings().merged_dir, version, attempt, mode, self._art_preparation)
         if status["state"] == "ready":
             self.resident_model()

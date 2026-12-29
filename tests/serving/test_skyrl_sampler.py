@@ -429,7 +429,9 @@ def node(tmp_path, name):
     root.mkdir(parents=True)
     base.mkdir()
     (base / "config.json").write_text(json.dumps({"model_type": "qwen3_5"}))
-    return SimpleNamespace(merged_dir=str(root.resolve()), base_checkpoint=str(base.resolve()), name=name)
+    return SimpleNamespace(
+        merged_dir=str(root.resolve()), base_checkpoint=str(base.resolve()), prepare_threads=2, name=name
+    )
 
 
 def node_workers(monkeypatch, nodes, per_node):
@@ -843,17 +845,18 @@ def test_preparation_times_out_and_rejects_missing_workers(monkeypatch):
 
 
 def test_the_node_leader_starts_preparation_and_reports_a_crash(monkeypatch, tmp_path):
-    started, exit_codes = [], []
+    started, exit_codes, threads = [], [], []
 
     class Crashing:
-        def __init__(self, argv):
+        def __init__(self, argv, env):
             started.append(argv[3])
+            threads.append((env["OMP_NUM_THREADS"], env["MKL_NUM_THREADS"]))
 
         def poll(self):
             return exit_codes[-1] if exit_codes else None
 
     monkeypatch.setattr(rprepare.subprocess, "Popen", Crashing)
-    leader, attempt = rprepare.NodePreparation(), "0" * 32
+    leader, attempt = rprepare.NodePreparation(3), "0" * 32
     # Other workers on the node only read the leader's result.
     assert rprepare.node_status(tmp_path, "model_ab_step-1", attempt) == {"state": "preparing"}
     assert started == []
@@ -872,6 +875,7 @@ def test_the_node_leader_starts_preparation_and_reports_a_crash(monkeypatch, tmp
     # The waiting attempt starts the next time it is polled.
     assert rprepare.node_status(tmp_path, "model_ab_step-1", "1" * 32, "full", leader) == {"state": "preparing"}
     assert started == ["model_ab_step-1", "model_ab_step-1"]
+    assert threads == [("3", "3")] * 2  # Not the worker's own thread count, which the child would inherit.
 
 
 @pytest.mark.parametrize(
@@ -1207,6 +1211,24 @@ def test_refresh_mode_setting_is_validated(tmp_path):
     assert rconfig.load_settings({**env, "ART_WEIGHT_REFRESH_MODE": "full"}).mode == "full"
     with pytest.raises(ValueError, match="ART_WEIGHT_REFRESH_MODE"):
         rconfig.load_settings({**env, "ART_WEIGHT_REFRESH_MODE": "fast"})
+
+
+def test_prepare_threads_setting_defaults_to_half_the_cpus_and_is_validated(monkeypatch, tmp_path):
+    base = tmp_path / "base"
+    base.mkdir()
+    env = {
+        "ART_MERGED_CHECKPOINTS_DIR": str(tmp_path),
+        "ART_BASE_CHECKPOINT": str(base),
+        "ART_TRAINER_CHECKPOINTS_URI": "s3://b/p",
+    }
+    monkeypatch.setattr(rconfig.os, "cpu_count", lambda: 192)
+    assert rconfig.load_settings(env).prepare_threads == 96
+    monkeypatch.setattr(rconfig.os, "cpu_count", lambda: 1)
+    assert rconfig.load_settings(env).prepare_threads == 1
+    assert rconfig.load_settings({**env, "ART_PREPARE_THREADS": "48"}).prepare_threads == 48
+    for value in ("0", "-4", "four"):
+        with pytest.raises(ValueError, match="ART_PREPARE_THREADS"):
+            rconfig.load_settings({**env, "ART_PREPARE_THREADS": value})
 
 
 # --- Checks against the resident model before requests are blocked ---------------
