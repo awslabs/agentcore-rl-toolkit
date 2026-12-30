@@ -7,7 +7,7 @@
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://pypi.org/project/agentcore-rl-toolkit/)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green)](LICENSE)
 
-[Website](https://awslabs.github.io/agentcore-rl-toolkit/) · [Documentation](https://awslabs.github.io/agentcore-rl-toolkit/guides/overview/) · [Getting Started](#getting-started) · [Blogs](https://awslabs.github.io/agentcore-rl-toolkit/blog/) · [Examples](#example-agents)
+[Documentation](https://awslabs.github.io/agentcore-rl-toolkit/) · [Getting Started](#getting-started) · [Blogs](https://awslabs.github.io/agentcore-rl-toolkit/blog/) · [Examples](#example-agents)
 
 **AgentCore RL Toolkit (ART)** helps developers improve custom agents with
 reinforcement learning on **AWS Bedrock AgentCore Runtime**. It brings together
@@ -130,7 +130,7 @@ session for task isolation.
 ART's training integrations combine captured trajectories with task rewards so
 the backend can update the model. Your agent keeps its application-level model
 interface throughout the loop. See the
-[architecture overview](https://awslabs.github.io/agentcore-rl-toolkit/guides/overview/)
+[architecture overview](https://awslabs.github.io/agentcore-rl-toolkit/#how-the-toolkit-works)
 for the runtime, gateway, and result-delivery details.
 
 ## 🔬 Research & Collaborations

@@ -4,12 +4,12 @@ import starlight from '@astrojs/starlight';
 
 // https://astro.build/config
 export default defineConfig({
-	site: 'https://lliquid.github.io',
+	site: 'https://awslabs.github.io',
 	base: '/agentcore-rl-toolkit',
 	integrations: [
 		starlight({
 			title: 'ART',
-			description: 'RL training on top of Bedrock AgentCore Runtime.',
+			description: 'Scalable, Composable Reinforcement Learning for Real-World Agents with Bedrock AgentCore.',
 			customCss: ['./src/styles/custom.css'],
 			head: [
 				{
@@ -36,7 +36,7 @@ export default defineConfig({
 				},
 			],
 			sidebar: [
-				{ label: 'Overview', slug: 'guides/overview' },
+				{ label: 'Overview', slug: 'index' },
 				{
 					label: 'Setup Guide',
 					items: [

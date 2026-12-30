@@ -46,7 +46,7 @@ The bare package has no external dependencies; extras install the dependencies
 needed by each component.
 
 For training, follow your
-[backend's setup guide](/agentcore-rl-toolkit/guides/overview/#training-backends).
+[backend's setup guide](/agentcore-rl-toolkit/#training-backends).
 The `tinker_api`, `tinker_skyrl`, and `verl` extras include `rollout` and `gateway`.
 Training environments can have additional Python and GPU requirements; Megatron
 and the SkyRL service require Python 3.12.
