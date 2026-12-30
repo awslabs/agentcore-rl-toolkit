@@ -1,0 +1,28 @@
+# Instance type: trn2.48xlarge; Neuron runtime settings are in qwen3.8-27b.env.
+# The reference run's vLLM-Neuron settings for Qwen3.8-27B
+# (examples/trn_gpu_hybrid_training/README.md): TP8 x DP8 on all 64 logical cores, 16 sequences per
+# replica (128 concurrent), 64K context, async scheduling with NKI sampling in the model graph. 64K
+# is the implicit final decode bucket. Validated with the serving folder's container image (its
+# README names the build). In-graph sampling rejects top-k/top-p: requests must send top_k=-1,
+# top_p=1.0. Copy this file and its .env to
+# src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/vllm_neuron/config/trn2.48xlarge/.
+# The keys below are those the reference run passed; the rest resolved to bf16 weights and KV cache,
+# text-only serving (multimodal limits 0), KV cache block size 64 and mamba cache mode align.
+trust-remote-code: true
+tensor-parallel-size: 8
+data-parallel-size: 8
+data-parallel-size-local: 8
+max-model-len: 65536
+max-num-batched-tokens: 2048
+max-num-seqs: 16
+enable-prefix-caching: true
+async-scheduling: true
+logprobs-mode: processed_logprobs
+generation-config: vllm
+additional-config:
+  neuron_config:
+    num_seqs_buckets: [1, 2, 4, 8, 16]
+    decode_context_length_buckets: [4096, 8192, 12288, 16384, 24576, 32768]
+    num_batched_tokens_buckets: [256, 512, 1024, 2048]
+    on_device_sampling_config: {}
+    stochastic_sampling_backend: nki

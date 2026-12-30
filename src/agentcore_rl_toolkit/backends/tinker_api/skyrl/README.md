@@ -184,4 +184,4 @@ merges it into its base and refreshes its resident weights before replying (5).
 
 Setting `SKYRL_EXTERNAL_INFERENCE_URL` is what selects this mode in `serve.sh`; without it,
 `serve.sh` launches the single-node configuration above. For a complete run, see the
-[OfficeBench hybrid training example](../../../../../examples/trn_gpu_hybrid_training/README.md).
+[AppWorld hybrid training example](../../../../../examples/trn_gpu_hybrid_training/README.md).

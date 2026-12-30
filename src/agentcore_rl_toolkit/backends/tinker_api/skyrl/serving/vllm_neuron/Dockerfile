@@ -1,64 +1,42 @@
 # syntax=docker/dockerfile:1
-# Image of the vLLM-Neuron sampler: the Neuron runtime, compiler and Python environment of
-# requirements.lock, vLLM-Neuron from vllm-project/vllm-neuron#131 (Qwen3.5 hybrid models with RL
-# rollout support), and the serving folder (skyrl_sampler + vllm_neuron). Weights, merged
-# checkpoints and the compile cache are mounted. The host still needs a compatible Neuron driver
-# (validated: aws-neuronx-dkms 2.31.7.0); see README.md#container-image.
+# Image of the vLLM-Neuron sampler: AWS's vLLM-Neuron container for Neuron SDK 2.34.1 (the Neuron
+# runtime, compiler and vLLM 0.32.0 on Python 3.14), vLLM-Neuron from vllm-project/vllm-neuron#131
+# (Qwen3.5 hybrid models with RL rollout support) in place of the container's release, ART's merge
+# dependencies and the serving folder (skyrl_sampler + vllm_neuron). Weights, merged checkpoints and
+# the compile cache are mounted. The host still needs a compatible Neuron driver (validated:
+# aws-neuronx-dkms 2.32.27.0); see README.md#container-image.
 #
 #   docker build -f vllm_neuron/Dockerfile -t art-vllm-neuron serving/
 # (context: the serving folder). To build another vLLM-Neuron revision, set VLLM_NEURON_REPO and
 # VLLM_NEURON_COMMIT (a full commit SHA), or pass a checkout with
 # --build-context vllm-neuron-src=/path/to/vllm-neuron.
+ARG BASE_IMAGE=public.ecr.aws/neuron/pytorch-inference-vllm-neuronx:0.32.0.1.4.0-neuronx-py314-sdk2.34.1-ubuntu26.04@sha256:02ac2a8daa063e42841ef2602cbf90808cdb5d07de5498d701ed66876388a453
 ARG VLLM_NEURON_REPO=https://github.com/vllm-project/vllm-neuron.git
-ARG VLLM_NEURON_COMMIT=178ec60ecc52f1ff74312f30f4d4e160bf46f174
+ARG VLLM_NEURON_COMMIT=b3dc962c5061558fa3103cc7a37c0efa0ede1151
 
-# The head commit of vllm-project/vllm-neuron#131 (refs/pull/131/head in the upstream repository);
-# BuildKit checks out exactly this commit.
+# The head of vllm-project/vllm-neuron#131 that this image was validated with (refs/pull/131/head in
+# the upstream repository); BuildKit checks out exactly this commit.
 FROM scratch AS vllm-neuron-src
 ARG VLLM_NEURON_REPO VLLM_NEURON_COMMIT
 ADD ${VLLM_NEURON_REPO}#${VLLM_NEURON_COMMIT} /
 
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM ${BASE_IMAGE}
 
 ARG VLLM_NEURON_REPO VLLM_NEURON_COMMIT
 LABEL org.opencontainers.image.description="ART SkyRL external sampler on vLLM-Neuron" \
       vllm-neuron.source="${VLLM_NEURON_REPO}" vllm-neuron.commit="${VLLM_NEURON_COMMIT}"
-ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 
-# Neuron runtime and tools at the AMI's versions (Neuron SDK 2.33.0).
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
-      python3.12 python3.12-venv \
-    && curl -fsSL https://apt.repos.neuron.amazonaws.com/GPG-PUB-KEY-AMAZON-AWS-NEURON.PUB \
-      | gpg --dearmor -o /usr/share/keyrings/neuron.gpg \
-    && echo "deb [signed-by=/usr/share/keyrings/neuron.gpg] https://apt.repos.neuron.amazonaws.com noble main" \
-      > /etc/apt/sources.list.d/neuron.list \
-    && apt-get update && apt-get install -y --no-install-recommends \
-      aws-neuronx-runtime-lib=2.35.30.0-d2725ccb8 \
-      aws-neuronx-collectives=2.35.43.0-354ad3064 \
-      aws-neuronx-tools=2.33.38.0-f874d5618 \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:/opt/aws/neuron/bin:$PATH
-COPY vllm_neuron/requirements.lock /tmp/requirements.lock
-RUN python3.12 -m venv $VIRTUAL_ENV \
-    && pip install --no-deps --extra-index-url https://pip.repos.neuron.amazonaws.com -r /tmp/requirements.lock \
-    && rm /tmp/requirements.lock
-
-# vLLM-Neuron, installed as a package so vLLM finds its platform plugin. It is pure Python; pip
-# builds it in an isolated environment because it needs setuptools<80.
+# vLLM-Neuron, installed as a package over the container's release so vLLM finds its platform plugin.
+# --no-deps keeps the container's Neuron and vLLM packages. ART's CPU merges need peft (and its
+# accelerate); the build fails if the server's imports cannot load.
 RUN --mount=type=bind,from=vllm-neuron-src,target=/tmp/vllm-neuron,rw \
     pip install --no-deps /tmp/vllm-neuron \
+    && pip install --no-deps peft==0.18.1 accelerate==1.15.0 \
     && python -c "from importlib.metadata import entry_points, version; \
 assert [e for e in entry_points(group='vllm.platform_plugins') if e.name == 'neuron']; \
-print('vllm', version('vllm'), 'vllm-neuron', version('vllm-neuron'))"
-
-# Shared libraries that the AMI provides and the sampler loads: libpython (torch-xla), libarchive
-# (neuronx-cc), and libgomp and libtbb (numba). The build fails if the server's imports cannot load.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      libpython3.12t64 libarchive13t64 libgomp1 libtbb12 \
-    && rm -rf /var/lib/apt/lists/* \
-    && python -c "import cv2, torch_xla, neuronxcc, peft, boto3, vllm.entrypoints.openai.api_server; \
-print('cv2', cv2.__version__, 'torch_xla', torch_xla.__version__, 'peft', peft.__version__)"
+import torch_xla, neuronxcc, peft, boto3, safetensors, vllm.entrypoints.openai.api_server; \
+print('vllm', version('vllm'), 'vllm-neuron', version('vllm-neuron'), 'peft', peft.__version__)"
 
 COPY skyrl_sampler /opt/art/serving/skyrl_sampler
 COPY vllm_neuron /opt/art/serving/vllm_neuron
@@ -67,7 +45,12 @@ COPY vllm_neuron /opt/art/serving/vllm_neuron
 # graphs reference NKI kernel binaries by absolute path, so the NKI cache lives in /cache too.
 ENV NEURON_LIBTORCH_CACHE_ROOT=/cache/neuron VLLM_CACHE_ROOT=/cache/vllm NKI_COMPILE_CACHE_URL=/cache/nki \
     HOME=/home/art
-# The base image's "ubuntu" user holds UID 1000; the sampler runs as "art" with that UID.
-RUN userdel --remove ubuntu && useradd --create-home --uid 1000 art && install -d -o art -g art /cache /cache/neuron /cache/vllm /cache/nki
+# The sampler runs as "art" with UID 1000 (an "ubuntu" user of the base image with that UID is removed).
+RUN if id -u ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi \
+    && useradd --create-home --uid 1000 art && install -d -o art -g art /cache /cache/neuron /cache/vllm /cache/nki
+# The base image's health check and entrypoint are for SageMaker hosting.
+HEALTHCHECK NONE
+WORKDIR /home/art
 USER art
 ENTRYPOINT ["bash", "/opt/art/serving/vllm_neuron/serve.sh"]
+CMD []
