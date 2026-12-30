@@ -218,6 +218,7 @@ the 16 replicas, each refresh (about 18 s) prepared once per node with all 128 w
 acknowledging, and logprobs differed from the trainer's by about 0.005 on average. With the
 [container image](#container-image) (`b3dc962`) on a new `trn2.48xlarge` from the SDK 2.34.1
 DLAMI, without EFA and with checkpoints from a local S3 stand-in: SkyRL-shaped requests returned
-one finite logprob per token, `top_k: 20` got HTTP 400 while the engines kept serving, and a delta
-refresh to an all-linear rank-8 adapter of Qwen3.8-27B (same architecture) took 323 s, 278 s of
-it in the CPU merge, with all 64 workers applying it and the replaced version then getting 409.
+one finite logprob per token, `top_k: 20` got HTTP 400 while the engines kept serving, and delta
+refreshes to two all-linear rank-8 adapters of Qwen3.8-27B (same architecture) took 118 s and
+121 s, about 60 s of each in the CPU merge. All 64 workers applied each version, host memory did
+not grow between them, and the replaced version then got 409.
