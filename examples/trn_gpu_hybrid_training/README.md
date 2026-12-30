@@ -23,7 +23,6 @@ covers other sampling hardware.
 | [`prepare_tasks.py`](prepare_tasks.py) | [Prepare tasks](#prepare-tasks): writes the training and `dev` task files |
 | [`skyrl_backend_config.json`](skyrl_backend_config.json) | [Trainer](#trainer): SkyRL's `SKYRL_BACKEND_CONFIG` |
 | [`vllm_neuron/qwen3.8-27b.yaml`](vllm_neuron/qwen3.8-27b.yaml), [`vllm_neuron/qwen3.8-27b.env`](vllm_neuron/qwen3.8-27b.env) | [Sampler](#sampler): the vLLM-Neuron serving profile |
-| [`agent_constraints.txt`](agent_constraints.txt) | [Deploy the agent](#deploy-the-agent): the reference image's package versions |
 | [`config.tinker.json.example`](config.tinker.json.example) | [Training loop](#training-loop): ART's loop configuration |
 
 Commands run from this folder unless a step names another.
@@ -36,12 +35,9 @@ that can reach the ART gateway's port. If you set the Runtime's `maxLifetime`, k
 `rollout_timeout` (1,800 s here); the reference run used 3,600 s. Set the deployed Runtime ARN in
 the training config.
 
-The reference image differed from the example's Dockerfile in two lines. Its `uv pip install`
-added `-c constraints.txt`, with this folder's [`agent_constraints.txt`](agent_constraints.txt)
-copied into the AppWorld example's folder as `constraints.txt` (for example `strands-agents`
-1.67.0, `openai` 3.59.0, `bedrock-agentcore` 1.25.4). It started `python -m rl_app` without
-`opentelemetry-instrument`. Make both changes to build the same image; without the constraints, the
-example's open version ranges resolve to the newest releases.
+The example's Dockerfile works unchanged. The AppWorld example's `pyproject.toml` pins ART and
+AppWorld; for its open version ranges, the reference run's image resolved `strands-agents` 1.67.0,
+`openai` 3.59.0, `bedrock-agentcore` 1.25.4 and `boto3` 1.43.117.
 
 ## Prepare tasks
 
