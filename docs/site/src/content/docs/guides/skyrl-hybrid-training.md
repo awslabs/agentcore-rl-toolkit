@@ -58,23 +58,5 @@ HTTP 409 rather than newer weights.
 
 For a complete run, follow the
 [AppWorld hybrid training example](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/examples/trn_gpu_hybrid_training/README.md).
-
-## Example run
-
-The [AppWorld hybrid training example](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/examples/trn_gpu_hybrid_training/README.md)
-lists the full configuration, the held-out evaluation and what its sampler used beyond this
-repository. In short: Qwen3.8-27B with SkyRL Megatron LoRA (rank 8 on all linear layers, TP4)
-on one `p5.48xlarge` (8 × H100), and vLLM-Neuron on one `trn2.48xlarge` (TP8 × DP8, 16
-sequences per replica, 64K context, bf16 KV cache). It ran 20 steps of 18 AppWorld tasks × 16
-rollouts, four epochs of the 90 `train` tasks. A GPU-only run, identical except for a second
-`p5.48xlarge` sampling with stock vLLM (TP2 × DP4), is the comparison.
-
-| Measurement | Trn2 sampler | GPU sampler |
-|---|---|---|
-| Held-out task success, step 20 (`test_normal` and `test_challenge`, 585 tasks; base model 55.0%) | 66.2% | 66.5% |
-| Dev task success, step 0 → step 20 (57 tasks) | 77.2% → 84.2% | 71.9% → 86.0% |
-| Rollout vs training logprob difference, generated tokens | 0.0053 | 0.0053 |
-| Wall time, 20 steps | 4.40 h | 4.44 h |
-
-Held-out success is the mean of five greedy runs on one H100 eval engine. Timings depend on the
-model size, hardware and sampler build.
+Its [Reference run](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/examples/trn_gpu_hybrid_training/README.md#reference-run)
+section reports the results of that setup against a GPU-only run.

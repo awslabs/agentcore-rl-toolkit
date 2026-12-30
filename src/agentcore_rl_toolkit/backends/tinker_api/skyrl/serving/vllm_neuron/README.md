@@ -157,22 +157,24 @@ docker build -f vllm_neuron/Dockerfile -t REGISTRY/art-vllm-neuron:TAG .
 
 docker run --rm --network host --ipc host $(ls /dev/neuron* | sed 's/^/--device=/') \
   -v /models:/models -v /var/cache/art-neuron:/cache \
-  -e ART_BASE_CHECKPOINT=/models/Qwen3.6-27B -e ART_MERGED_CHECKPOINTS_DIR=/models/merged-cache \
-  -e ART_TRAINER_CHECKPOINTS_URI=s3://BUCKET/skyrl-checkpoints -e AWS_REGION=REGION \
+  -e ART_BASE_CHECKPOINT -e ART_SERVING_PROFILE -e ART_MERGED_CHECKPOINTS_DIR \
+  -e ART_TRAINER_CHECKPOINTS_URI -e AWS_REGION -e VLLM_NEURON_BIND_HOST -e VLLM_API_KEY \
   REGISTRY/art-vllm-neuron@sha256:DIGEST
 ```
 
-The image does not include the model, merged checkpoints or compile cache, which are mounted.
-Mount the base checkpoint and the merged-checkpoints directory from one file system, and
-mount the compile cache (`/cache`) from persistent storage. The container runs as UID 1000,
-which must be able to write the merged-checkpoints directory and the cache. Pass the
-settings from [Launch the server](#launch-the-server) and [Multiple nodes](#multiple-nodes)
-with `-e`. Host networking keeps the loopback bind and the nodes' engine coordination
-ports unchanged, and lets the container read the instance role's credentials through
-IMDSv2 (whose default hop limit of 1 rejects requests from a bridged container). The
-host still provides the Neuron driver, which runs in the kernel: the image was validated on a
-`trn2.48xlarge` from the DLAMI "Deep Learning AMI Neuron PyTorch Inference vLLM 0.32.0.1.4.0
-(Ubuntu 24.04)" (Neuron SDK 2.34.1), whose driver is `aws-neuronx-dkms` 2.32.27.0.
+Each `-e NAME` passes the host's value of a setting exported as in
+[Launch the server](#launch-the-server); a setting that is not set stays unset, so `serve.sh`
+uses its default. Pass the [Multiple nodes](#multiple-nodes) settings the same way. The image
+does not include the model, merged checkpoints or compile cache, which are mounted. Mount the
+base checkpoint and the merged-checkpoints directory at the paths their settings name (here
+`/models` on the host and in the container), from one file system, and mount the compile cache
+(`/cache`) from persistent storage. The container runs as UID 1000, which must be able to write
+the merged-checkpoints directory and the cache. Host networking keeps the loopback bind and the
+nodes' engine coordination ports unchanged, and lets the container read the instance role's
+credentials through IMDSv2 (whose default hop limit of 1 rejects requests from a bridged
+container). The host still provides the Neuron driver, which runs in the kernel: the image was
+validated on a `trn2.48xlarge` from the DLAMI "Deep Learning AMI Neuron PyTorch Inference vLLM
+0.32.0.1.4.0 (Ubuntu 24.04)" (Neuron SDK 2.34.1), whose driver is `aws-neuronx-dkms` 2.32.27.0.
 
 ## Resident checkpoint refresh
 

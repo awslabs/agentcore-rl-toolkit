@@ -35,10 +35,6 @@ that can reach the ART gateway's port. If you set the Runtime's `maxLifetime`, k
 `rollout_timeout` (1,800 s here); the reference run used 3,600 s. Set the deployed Runtime ARN in
 the training config.
 
-The example's Dockerfile works unchanged. The AppWorld example's `pyproject.toml` pins ART and
-AppWorld; for its open version ranges, the reference run's image resolved `strands-agents` 1.67.0,
-`openai` 3.59.0, `bedrock-agentcore` 1.25.4 and `boto3` 1.43.117.
-
 ## Prepare tasks
 
 Download AppWorld's data in the original example's folder, as in its
@@ -109,10 +105,8 @@ Then start the vLLM-Neuron server on Trn2 with the other settings of its
 [launch instructions](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/vllm_neuron/README.md#launch-the-server),
 from the serving folder's
 [container image](../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/vllm_neuron/README.md#container-image);
-copy the profile before building the image, so that the image includes it. The image builds
-vLLM-Neuron from
-[vllm-project/vllm-neuron#131](https://github.com/vllm-project/vllm-neuron/pull/131) at `b3dc962`
-on Neuron SDK 2.34.1.
+copy the profile before building the image, so that the image includes it.
+
 Qwen3.8-27B has the architecture of the shipped profile's Qwen3.6-27B
 (`Qwen3_5ForConditionalGeneration`). This profile sets what the reference run passed to vLLM: 8
 replicas of TP8 with 16 sequences each on all 64 logical cores, 64K context, prefix caching,
@@ -164,19 +158,24 @@ host, in the vLLM environment with `boto3` and `peft` installed:
    export ART_MERGED_CHECKPOINTS_DIR=/models/merged                   # an existing directory
    export ART_TRAINER_CHECKPOINTS_URI=s3://BUCKET/skyrl-checkpoints   # the trainer's SKYRL_CHECKPOINTS_BASE
    export AWS_REGION=REGION
-   aws s3 ls "$ART_TRAINER_CHECKPOINTS_URI/" --recursive | grep /sampler_weights/ss | sort | tail -1
-   VERSION=MODEL_ID_ssN_seqM    # from that archive's MODEL_ID/sampler_weights/ssN_seqM.tar.gz
+   CHECKPOINT=outputs/appworld/checkpoint.json    # the run's output_dir, copied from the loop host
+   MODEL_ID=$(python -c 'import json, sys; print(json.load(sys.stdin)["path"].split("/")[2])' < "$CHECKPOINT")
+   STEPS=$(python -c 'import json, sys; print(json.load(sys.stdin)["optimizer_steps"])' < "$CHECKPOINT")
+   ARCHIVE=$(aws s3 ls "$ART_TRAINER_CHECKPOINTS_URI/$MODEL_ID/sampler_weights/ss${STEPS}_" | awk '{print $4}')
+   VERSION=${MODEL_ID}_${ARCHIVE%.tar.gz}
    PYTHONPATH=../../src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving \
      python -m skyrl_sampler.prepare "$VERSION" "/tmp/$VERSION.json" full
    ```
 
-   SkyRL uploads an archive each time the loop saves sampler weights:
-   `<model_id>/sampler_weights/ss<N>_seq<M>.tar.gz`, where `<model_id>` is the ID SkyRL gave the
-   training run (not the base model's name), `ss0` holds the weights before training and `ss<N>`
-   those after the N-th optimizer step. The listing, sorted by upload time, ends with the final one;
-   copy its name as listed (`model_64984bc0_ss20_seq526` in the reference run). The merge writes the
-   weights, in the base's layout, to `$ART_MERGED_CHECKPOINTS_DIR/$VERSION`. It prints nothing; on
-   failure it exits with status 1, and the status file (`/tmp/$VERSION.json`) holds the error.
+   `checkpoint.json` records the loop's last save: the trainer state's path,
+   `tinker://<model_id>/weights/<name>`, whose `<model_id>` is the ID SkyRL gave this training run
+   (not the base model's name), and the optimizer steps taken. The loop saves sampler weights after
+   each optimizer step, and SkyRL uploads each save as
+   `<model_id>/sampler_weights/ss<N>_seq<M>.tar.gz`, so the final adapter is the
+   `ss<optimizer_steps>` archive of this run (`VERSION` was `model_64984bc0_ss20_seq526` in the
+   reference run). The merge writes the weights, in the base's layout, to
+   `$ART_MERGED_CHECKPOINTS_DIR/$VERSION`. It prints nothing; on failure it exits with status 1,
+   and the status file (`/tmp/$VERSION.json`) holds the error.
 
 2. Copy the base's configuration and tokenizer files there, and serve the merged checkpoint:
 
@@ -258,11 +257,9 @@ its 95% confidence interval is −0.7 to +1.4 points (p = 0.57).
 The reference run's agent, task files, training loop, trainer settings, SkyRL patches and serving
 profile are this repository's. It also used:
 
-- **Sampler build.** vLLM-Neuron `60c81c9` (vLLM 0.32) with an NKI kernel library patched for
-  512-row MLP gate/up tiles (bit-exact; the profile's `MLPB_*` settings). That vLLM-Neuron tree is
-  in [vllm-neuron PR #131](https://github.com/vllm-project/vllm-neuron/pull/131), whose head
-  `b3dc962`, the container image's build, adds a fix that keeps this profile's batch limits under
-  `--config` and a tutorial. The image has the released kernel library.
+- **NKI kernel library patch.** The Trainium sampler's NKI kernel library was patched for 512-row
+  MLP gate/up tiles (bit-exact; the profile's `MLPB_*` settings). The container image has the
+  released library.
 - **GPU-only run's sampler.** ART's sampler middleware on stock vLLM, with a weight-refresh loader
   for vLLM's CUDA workers; ART ships only the vLLM-Neuron loader.
 - **Training loop wrapper.** One warm-up sample after each checkpoint save, so that a step's 288
