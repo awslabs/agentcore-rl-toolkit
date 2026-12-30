@@ -5,13 +5,15 @@ from botocore.exceptions import ClientError
 from search_agent import episode
 from strands import tool
 from strands.models import Model
+from strands.types.exceptions import ContextWindowOverflowException
 
 CALL = {"name": "look", "input": "{}"}
+THOUGHT = {"thinking": "Let me see."}
 
 
 class Script(Model):
-    """Replies in turn; each is a text, a tool call (CALL), a (text, stop reason), an exception, or a list of those
-    parts. used: the input tokens it reports for each call."""
+    """Replies in turn: a text, a tool call (CALL), a thought (THOUGHT) or a list of those, optionally as (reply, stop
+    reason), or an exception. used: the input tokens it reports for each call."""
 
     def __init__(self, replies, used=()):
         self.replies, self.used = list(replies), list(used)
@@ -41,6 +43,9 @@ class Script(Model):
                 yield {"contentBlockStart": {"start": start}}
                 yield {"contentBlockDelta": {"delta": {"toolUse": {"input": CALL["input"]}}}}
                 stop = stop or "tool_use"
+            elif part is THOUGHT:
+                yield {"contentBlockStart": {"start": {}}}
+                yield {"contentBlockDelta": {"delta": {"reasoningContent": {"text": part["thinking"]}}}}
             else:
                 yield {"contentBlockStart": {"start": {}}}
                 yield {"contentBlockDelta": {"delta": {"text": part}}}
@@ -85,9 +90,20 @@ def test_stops_without_a_forced_answer(play):
     assert play([BLOCKED])[:2] == ("refusal", "")
 
 
-def test_a_tool_call_cut_off_at_the_output_limit_is_not_the_answer(play):
+def test_a_reply_cut_off_before_its_answer(play):
     assert play([([CALL], "max_tokens")])[:3] == ("max_tokens", "", 0)
-    assert play([(["so far", CALL], "max_tokens")])[:3] == ("completed", "so far", 1)
+    assert play([([THOUGHT], "max_tokens")])[:3] == ("max_tokens", "", 0)
+    assert play([(["so far", CALL], "max_tokens")])[:3] == ("max_tokens", "so far", 1)
+    assert play([([THOUGHT, "half an ans"], "max_tokens")])[:2] == ("completed", "half an ans")
+
+
+@pytest.mark.parametrize("cut", [[CALL], [THOUGHT], ["Next I will visit Y.", CALL], [THOUGHT, "Next, Y.", CALL]])
+def test_a_forced_answer_after_a_cut_off_reply(play, cut):
+    stop, text, _, state, model = play([CALL, (cut, "max_tokens"), "forced"], force_prompt="answer now")
+    assert (stop, text, state["forced"]) == ("max_tokens", "forced", True)
+    roles = [role for role, _ in model.prompts[-1]]
+    assert all(a != b for a, b in zip(roles, roles[1:], strict=False))  # the roles still alternate
+    assert all(blocks != ["reasoningContent"] for _, blocks in model.prompts[-1])
 
 
 def test_an_infrastructure_error_fails_the_episode(play):
@@ -108,6 +124,18 @@ def test_a_forced_answer_after_the_context_is_full(play):
     stop, text, _, _, model = play([CALL, CALL, "forced"], used=[10, 130_000], force_prompt="answer now")
     assert (stop, text) == ("context_exceeded", "forced")
     assert len(model.prompts[-1]) == len(model.prompts[-2])  # back at the last history that fit
+
+
+def test_a_forced_answer_after_the_server_refuses_the_context(play):
+    """The server's context can be shorter than max_context: only a call that succeeded is known to fit."""
+    too_long = ContextWindowOverflowException("too long")
+    stop, text, _, _, model = play([CALL, CALL, too_long, "forced"], force_prompt="answer now")
+    assert (stop, text) == ("context_exceeded", "forced")
+    assert [len(p) for p in model.prompts] == [1, 3, 5, 3]
+    # also when it refuses the forced turn itself
+    stop, text, _, _, model = play([CALL, CALL, too_long, "forced"], max_turns=2, force_prompt="answer now")
+    assert (stop, text) == ("max_turns", "forced")
+    assert [len(p) for p in model.prompts] == [1, 3, 5, 3]
 
 
 def test_no_answer_if_the_forced_turn_does_not_fit(play):

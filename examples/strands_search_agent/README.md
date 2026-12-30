@@ -135,6 +135,9 @@ on the live web, 250 steps, 256K context, and one forced answer when either runs
 (the BrowseComp grader with gpt-oss-120b). Pages of the benchmark and its paper are blocked, and the tasks stay
 encrypted until the agent reads them.
 
+Differences from the paper: no `code_sandbox` tool, the default system prompt for every model, temperature and top_p
+left unset, and a judge that gives no verdict fails the rollout (the paper marks the answer incorrect).
+
 ```bash
 uv pip install -e ".[livebrowsecomp]"
 python -m search_agent.livebrowsecomp.tasks data/livebrowsecomp/tasks.jsonl
@@ -144,7 +147,7 @@ python test_local.py --benchmark livebrowsecomp --tasks data/livebrowsecomp/task
 ```
 
 Deploy and evaluate as for SealQA, with `--name livebrowsecomp` and `"SEARCH_AGENT_APP":"livebrowsecomp"`. Accuracy on
-the 50-task sample (1 attempt, on AgentCore Runtime):
+the 50-task sample (1 attempt, on AgentCore Runtime, run before the agents shared one episode loop):
 
 | Model | Accuracy |
 |---|---|

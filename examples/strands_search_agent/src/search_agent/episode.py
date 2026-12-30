@@ -10,7 +10,7 @@ import re
 
 from botocore.exceptions import ClientError
 from strands import Agent
-from strands.hooks import BeforeModelCallEvent, HookProvider
+from strands.hooks import AfterModelCallEvent, BeforeModelCallEvent, HookProvider
 from strands.models.openai import OpenAIModel
 from strands.types.exceptions import ContextWindowOverflowException, EventLoopException, MaxTokensReachedException
 
@@ -27,39 +27,46 @@ TRUNCATED_TOOL_USE = re.compile(
 
 class _Guard(HookProvider):
     """Cancels the next model call after an infrastructure error, or when its prompt plus max_tokens exceeds
-    max_context. fit_len is the history length of the last call that fit."""
+    max_context. fit_len is the history length of the last call that succeeded: the server's context may be shorter."""
 
     def __init__(self, state: dict, max_tokens: int, max_context: int):
         self.state, self.max_tokens, self.max_context = state, max_tokens, max_context
-        self.fit_len = 0
+        self.fit_len = self.sent_len = 0
 
     def register_hooks(self, registry, **_):
         registry.add_callback(BeforeModelCallEvent, self._before)
+        registry.add_callback(AfterModelCallEvent, self._after)
 
     def _before(self, event):
+        self.sent_len = 0  # a cancelled call is not sent
         if "infra_error" in self.state:
             event.cancel = True
         elif (event.projected_input_tokens or 0) + self.max_tokens > self.max_context:
             self.state["context_exceeded"] = True
             event.cancel = True
         else:
-            self.fit_len = len(event.agent.messages)
+            self.sent_len = len(event.agent.messages)
+
+    def _after(self, event):
+        if self.sent_len and event.exception is None:
+            self.fit_len = self.sent_len
 
 
 def _call(agent: Agent, state: dict, prompt: str | None, turns: int) -> str:
     """agent(prompt) for up to `turns` turns -> completed | max_turns | max_tokens | context_exceeded | refusal. A
-    reply cut off at the output limit is the reply, as written, without its truncated tool call; with nothing else in
-    it, the stop is max_tokens."""
+    reply cut off at the output limit is completed if it was writing its answer, and max_tokens if it was still thinking
+    or calling a tool: the cut-off call is removed, and the whole reply if it has no text."""
     state.pop("context_exceeded", None)
     try:
         reason = agent(prompt, limits={"turns": turns}).stop_reason
     except MaxTokensReachedException:
         last = agent.messages[-1]
-        last["content"] = [b for b in last["content"] if not TRUNCATED_TOOL_USE.fullmatch(b.get("text", ""))]
-        if not last["content"]:
+        kept = [b for b in last["content"] if not TRUNCATED_TOOL_USE.fullmatch(b.get("text", ""))]
+        cut_call, last["content"] = len(kept) < len(last["content"]), kept
+        if not any(b.get("text", "").strip() for b in kept):
             agent.messages.pop()
             return "max_tokens"
-        return "completed"
+        return "max_tokens" if cut_call else "completed"
     except ContextWindowOverflowException:  # the inference server's context is shorter (e.g. a training context cap)
         return "context_exceeded"
     except (ClientError, EventLoopException) as e:  # a reply that Bedrock blocks mid-stream
@@ -124,7 +131,9 @@ def run_episode(
     )
     stop = _call(agent, state, prompt, max_turns)
     state["forced"] = bool(force_prompt) and stop in force_on and "infra_error" not in state
-    final = agent.messages[-1] if stop == "completed" and agent.messages[-1]["role"] == "assistant" else {}
+    final = (
+        agent.messages[-1] if stop in ("completed", "max_tokens") and agent.messages[-1]["role"] == "assistant" else {}
+    )
     if state["forced"]:
         final = _force(agent, state, guard, force_prompt, stop)
     if "infra_error" in state:
