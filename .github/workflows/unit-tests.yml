@@ -81,6 +81,15 @@ jobs:
         run: uv sync --locked --extra server --group sagemaker-integration
 
       - name: Run SageMaker tests
-        run: uv run --no-sync pytest tests/runtime/test_sagemaker_rft.py tests/backends/sagemaker/ -v
+        run: uv run --no-sync pytest tests/backends/sagemaker/ -v
+        env:
+          AWS_DEFAULT_REGION: us-west-2
+
+      # Needs the extra's SDK: the group's is older, because its aiobotocore caps botocore.
+      - name: Run RFT and MTRL wrapper tests
+        run: >-
+          uv run --isolated --locked --extra sagemaker_mtrl
+          --with pytest --with pytest-asyncio --with httpx --with openai --with aiohttp
+          python -m pytest tests/runtime/test_sagemaker_rft.py -v
         env:
           AWS_DEFAULT_REGION: us-west-2

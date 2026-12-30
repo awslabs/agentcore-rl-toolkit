@@ -66,6 +66,13 @@ tinker_skyrl = [
     "agentcore-rl-toolkit[rollout,gateway]",
     "tinker==0.24.1",
 ]
+sagemaker_mtrl = [
+    # Agent-side: `runtime.sagemaker_mtrl` serves SageMaker MTRL requests through the SDK's
+    # `get_inference_proxy`, new in 1.34.0. Bounded because it mirrors the SDK's endpoint fallback, which
+    # has no public API; tests/runtime/test_sagemaker_rft.py checks it before the bound is raised.
+    "agentcore-rl-toolkit[server]",
+    "sagemaker-train>=1.34.0,<2",
+]
 a2a-server = [
     "agentcore-rl-toolkit[server]",
     "a2a-sdk[http-server]>=1.0.1,<2.0",
@@ -163,6 +170,19 @@ conflicts = [
         { extra = "verl" },
         { group = "sagemaker-integration" },
     ],
+    [
+        { extra = "verl" },
+        { extra = "sagemaker_mtrl" },
+    ],
+    # sagemaker-train 1.33+ needs boto3 1.45; aiobotocore caps botocore below that.
+    # uv does not infer conflicts through extras, so each one that includes `rollout` is listed.
+    [{ extra = "rollout" }, { extra = "sagemaker_mtrl" }],
+    [{ extra = "core" }, { extra = "sagemaker_mtrl" }],
+    [{ extra = "dev" }, { extra = "sagemaker_mtrl" }],
+    [{ extra = "a2a" }, { extra = "sagemaker_mtrl" }],
+    [{ extra = "tinker_api" }, { extra = "sagemaker_mtrl" }],
+    [{ extra = "tinker_skyrl" }, { extra = "sagemaker_mtrl" }],
+    [{ group = "sagemaker-integration" }, { extra = "sagemaker_mtrl" }],
 ]
 
 [tool.uv.dependency-groups]
