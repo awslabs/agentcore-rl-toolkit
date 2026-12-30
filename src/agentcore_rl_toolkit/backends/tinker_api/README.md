@@ -86,12 +86,12 @@ the SkyRL endpoint as described in the [external sampling guide](skyrl/serving/R
 this recipe and its config are unchanged.
 
 Deploy one of the [math test agents](../../../../tests/runtime/agents/math/README.md).
-The [example config](examples/math_agent/config.json.example) runs GSM8K
+The [example config](../../../../examples/strands_math_agent/train/tinker_api/config.json.example) runs GSM8K
 training with Qwen3.5-4B, thinking disabled, held-out evaluation, and periodic
 checkpoints.
 
 ```bash
-cd src/agentcore_rl_toolkit/backends/tinker_api/examples/math_agent
+cd examples/strands_math_agent/train/tinker_api
 python prepare_data.py gsm8k-train.jsonl
 python prepare_data.py gsm8k-test.jsonl --split test
 cp config.json.example config.json

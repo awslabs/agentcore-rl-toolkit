@@ -24,7 +24,6 @@ and is driven by a single YAML config:
 | `config.py` / `config.yaml.example` | Typed config dataclass and a template to copy. |
 | `rollout.py` | One ACR rollout: create gateway session, invoke the agent over HTTP with `AgentCoreHttpClient`, await its result, drain trajectories. |
 | `datum.py` | Converts a gateway `TraceRecord` (+ advantage) into a SageMaker training datum. |
-| `prepare_datasets/` | Dataset preprocessing scripts (GSM8K). |
 
 Token capture uses the same in-repo
 [rollout gateway](https://github.com/awslabs/agentcore-rl-toolkit/tree/main/src/agentcore_rl_toolkit/rollout_gateway)
@@ -105,8 +104,8 @@ field) as the dict your `@app.entrypoint` function receives — no trainer-side 
 prompt column. Put every per-rollout field your agent needs (prompt,
 ground-truth answer, task IDs, resource URIs) inside `payload`.
 
-Preprocessing scripts live in
-[`prepare_datasets/`](https://github.com/awslabs/agentcore-rl-toolkit/tree/main/src/agentcore_rl_toolkit/backends/sagemaker/prepare_datasets).
+The GSM8K preprocessing script lives with the math agent in
+[`examples/strands_math_agent/train/sagemaker/`](https://github.com/awslabs/agentcore-rl-toolkit/tree/main/examples/strands_math_agent/train/sagemaker).
 
 ## Configuration
 

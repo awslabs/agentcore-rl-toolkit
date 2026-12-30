@@ -24,7 +24,7 @@ bash src/agentcore_rl_toolkit/backends/slime/scripts/install_slime.sh
 ## 4. Configure
 
 ```bash
-cd src/agentcore_rl_toolkit/backends/slime/examples/math_agent
+cd examples/strands_math_agent/train/slime
 cp config.yaml.example config.yaml
 # edit config.yaml: set rollout_session_backend.agentcore_runtime_arn, etc.
 ```

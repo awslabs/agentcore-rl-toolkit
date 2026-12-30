@@ -7,7 +7,7 @@ Output schema (per row) — a single column:
              verbatim, keeping the agent free of any trainer/dataset knowledge.
 
 The chat-format ``prompt`` column verl's dataloader needs is synthesized at load
-time by ``PayloadDataset`` (see ../../dataset.py) from ``payload["prompt"]`` —
+time by ``PayloadDataset`` (see src/agentcore_rl_toolkit/backends/verl/dataset.py) from ``payload["prompt"]`` —
 dataset authors never write it.
 """
 

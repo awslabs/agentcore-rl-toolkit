@@ -231,7 +231,7 @@ the payload-first contract does not provide.
 
 ## Examples
 
-- [GSM8K with FSDP full fine-tuning](examples/math_agent/)
+- [GSM8K with FSDP full fine-tuning](../../../../examples/strands_math_agent/train/verl/)
 - [MigrationBench with Megatron and LoRA](../../../../examples/strands_migration_agent/train/verl/)
 - [Public setup guide](../../../../docs/site/src/content/docs/guides/verl-backend-setup.md)
 

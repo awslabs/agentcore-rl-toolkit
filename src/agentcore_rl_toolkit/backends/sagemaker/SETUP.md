@@ -24,9 +24,9 @@ uv pip install -e ".[rollout,gateway]"
 ```
 
 ## 2. Prepare training dataset
-Scripts for preparing AgentCore-compatible dataset are in `src/agentcore_rl_toolkit/backends/sagemaker/prepare_datasets`. For example, to prepare a `gsm8k` dataset, run:
+To prepare the GSM8K dataset, run:
 ```bash
-python src/agentcore_rl_toolkit/backends/sagemaker/prepare_datasets/prepare_gsm8k.py \
+python examples/strands_math_agent/train/sagemaker/prepare_gsm8k.py \
     --output-dir /path/to/data/gsm8k
 ```
 

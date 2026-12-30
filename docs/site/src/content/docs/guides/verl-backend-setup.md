@@ -92,7 +92,7 @@ precedence when present.
 ## Run the GSM8K recipe
 
 ```bash
-cd src/agentcore_rl_toolkit/backends/verl/examples/math_agent
+cd examples/strands_math_agent/train/verl
 export AGENT_RUNTIME_ARN=arn:aws:bedrock-agentcore:...:runtime/...
 python preprocess_gsm8k.py --output-dir gsm8k
 ./fsdp_fft_sync_grpo.sh
