@@ -162,9 +162,11 @@ class NodePreparation:
     Only the leader worker holds one (see ``WeightRefreshWorker.leads_node``). The child runs outside
     the worker process: it does not block the engine loop, share the worker's random state, or keep
     the CPU model resident. An attempt that arrives while an earlier child runs starts after it.
+    The child runs ``threads`` OpenMP/MKL threads (``Settings.prepare_threads``).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, threads: int) -> None:
+        self.threads = threads
         self.running: tuple[Path, subprocess.Popen[bytes]] | None = None  # (status file, child)
 
     def poll(self, merged_dir: str | Path, version: str, attempt: str, mode: str | None = None) -> None:
@@ -180,7 +182,9 @@ class NodePreparation:
         if not status_file.exists():
             # As a module of this package, so the child imports it the way the worker did.
             command = [sys.executable, "-m", f"{__package__}.prepare", version, str(status_file)]
-            self.running = (status_file, subprocess.Popen(command + ([mode] if mode else [])))
+            threads = str(self.threads)
+            env = {**os.environ, "OMP_NUM_THREADS": threads, "MKL_NUM_THREADS": threads}
+            self.running = (status_file, subprocess.Popen(command + ([mode] if mode else []), env=env))
 
 
 def node_status(

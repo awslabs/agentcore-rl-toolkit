@@ -181,6 +181,16 @@ built from their config, and their `load_weights` shards a checkpoint through
 projections) a delta reuses. Merging needs torch, safetensors and peft (for the adapter's
 `LoraConfig`; tested with 0.18.1), which the Neuron host's environment must include.
 
+Workers collect garbage and return freed heap memory to the kernel (`malloc_trim`) before and after
+staging and after applying. With all-linear LoRA on a 27B model (46 GB deltas, TP8 × DP8 on
+`trn2.48xlarge`), host memory stayed at 944–950 GB between 22 refreshes (peak 1,335 GB). Without
+the collection, workers kept staged shards until Python's next full garbage collection, and the
+ninth refresh ran the 2 TB host out of memory.
+
+The node's preparation child merges with `ART_PREPARE_THREADS` OpenMP threads (default: half the
+CPUs); otherwise it would inherit the single thread vLLM-Neuron gives each worker. On the same
+setup, 96 threads instead of one cut a refresh from 376 s to 156 s.
+
 Refresh on Neuron is limited to text serving without a vision encoder or speculative decoder.
 Delta mode needs a model that loads weights through `SafetensorsCheckpoint`; full mode needs only
 `load_weights`. Tests live in repository-root `tests/serving/test_skyrl_sampler.py` and
