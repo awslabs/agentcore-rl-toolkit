@@ -20,4 +20,4 @@ Place the selected entrypoint as `agent.py`, this directory's `Dockerfile` and
 directory.
 
 Use the deployed Runtime ARN with the
-[Tinker training recipe](../../../../src/agentcore_rl_toolkit/backends/tinker_api/README.md#run-the-math-example).
+[Tinker training recipe](../../../../examples/strands_math_agent/train/tinker_api/README.md).
