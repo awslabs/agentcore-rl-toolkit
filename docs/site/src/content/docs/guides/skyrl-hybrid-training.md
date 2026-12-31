@@ -59,4 +59,5 @@ HTTP 409 rather than newer weights.
 For a complete run, follow the
 [AppWorld hybrid training example](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/examples/trn_gpu_hybrid_training/README.md).
 Its [Reference run](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/examples/trn_gpu_hybrid_training/README.md#reference-run)
-section reports the results of that setup against a GPU-only run.
+section reports the results of that setup against a GPU-only run, and the
+[blog post](/agentcore-rl-toolkit/blog/agentic-rl-hybrid-distributed-compute/) discusses them.
