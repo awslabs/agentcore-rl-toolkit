@@ -59,7 +59,7 @@ The hooks read their settings from a YAML file passed with
 Start from the example:
 
 ```bash
-cd src/agentcore_rl_toolkit/backends/slime/examples/math_agent
+cd examples/strands_math_agent/train/slime
 cp config.yaml.example config.yaml
 ```
 
@@ -106,7 +106,7 @@ Example (GSM8K):
 
 ## Launch training
 
-`examples/math_agent/train.sh` is a complete GSM8K GRPO launcher. It stops
+`examples/strands_math_agent/train/slime/train.sh` is a complete GSM8K GRPO launcher. It stops
 stale SGLang/Ray processes, applies the CUDA 13 environment fixes, starts a
 Ray head, and submits slime's `train.py` with the two hooks and your
 config. Defaults target **8 × H100** (`NUM_GPUS=8`, tensor parallel 2, two

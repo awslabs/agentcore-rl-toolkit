@@ -79,30 +79,19 @@ client needs access to the Tinker endpoint and AWS APIs. The endpoint must
 support the client's Tinker SDK version, LoRA training, token sampling with
 logprobs, sampler weight synchronization, and checkpoints.
 
-## Run the math example
+## Run training
 
-To sample on different hardware from training (for example Trn2), configure
-the SkyRL endpoint as described in the [external sampling guide](skyrl/serving/README.md);
-this recipe and its config are unchanged.
-
-Deploy one of the [math test agents](../../../../tests/runtime/agents/math/README.md).
-The [example config](examples/math_agent/config.json.example) runs GSM8K
-training with Qwen3.5-4B, thinking disabled, held-out evaluation, and periodic
-checkpoints.
-
-```bash
-cd src/agentcore_rl_toolkit/backends/tinker_api/examples/math_agent
-python prepare_data.py gsm8k-train.jsonl
-python prepare_data.py gsm8k-test.jsonl --split test
-cp config.json.example config.json
-```
-
-Fill in the endpoint, runtime ARN, gateway address, dataset paths, and
-output directory in `config.json`, then run:
+Fill in the endpoint, runtime ARN, gateway address, dataset paths, and output
+directory in a JSON config, then run:
 
 ```bash
 python -m agentcore_rl_toolkit.backends.tinker_api.train config.json
 ```
+
+The [GSM8K math recipe](../../../../examples/strands_math_agent/train/tinker_api/README.md)
+is a complete example with a config to start from. To sample on different hardware
+from training (for example Trn2), configure the SkyRL endpoint as described in the
+[external sampling guide](skyrl/serving/README.md); the training config is unchanged.
 
 Each dataset row is an agent invocation payload, for example
 `{"prompt": "What is 7 + 5?", "answer": "12"}`. The agent returns a finite scalar

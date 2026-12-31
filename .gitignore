@@ -21,7 +21,8 @@ wandb/
 *.log
 
 # Local config (contains ARN/bucket; commit config.yaml.example only)
-src/agentcore_rl_toolkit/backends/slime/examples/**/config.yaml
+examples/*/train/slime/config.yaml
+examples/*/train/tinker_api/config.json
 src/agentcore_rl_toolkit/backends/sagemaker/config.yaml
 
 # Training/example run artifacts, wherever generated. Convention-level patterns:
@@ -32,6 +33,9 @@ checkpoints/
 exp_*/
 wandb/
 *.parquet
+examples/*/train/tinker_api/*.jsonl
+val_dumps/
+rollout_dumps/
 local/
 
 # Config files

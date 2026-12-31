@@ -12,6 +12,7 @@
 * image -- tools for the agent's docker image build
 * src -- implements `lifecycle` protocol and connects OpenHands harness to it
 * tests -- unit tests, run in two places: see below
+* train/verl -- GRPO recipe on SWE-Gym with verl: see [its README](train/verl/README.md)
 * local -- gitignored: a report file per evaluation run, a snapshot of the records
 
 ## Prerequisites

@@ -6,11 +6,11 @@
 > in a VPC, deploy the ACR runtime into that same VPC,
 > and allow inbound TCP on `gateway_port`. **Running from a laptop does not work** — the
 > runtime has no route to it, and rollouts silently score `0.0`. See the "Networking"
-> section of the [SageMaker backend setup guide](../../../../../docs/site/src/content/docs/guides/sagemaker-backend-setup.md).
+> section of the [SageMaker backend setup guide](../../../../docs/site/src/content/docs/guides/sagemaker-backend-setup.md).
 
 ## 0. Deploy your agent to AgentCore Runtime (ACR)
 
-Build and deploy an `AgentCoreRuntimeApp` agent to Bedrock AgentCore Runtime. In this instruction, we take `examples/strands_math_agent/rl_app.py` as an example; see the "Run RL App" section of its `README.md` to deploy it.
+Build and deploy an `AgentCoreRuntimeApp` agent to Bedrock AgentCore Runtime, in the VPC described above. The [GSM8K math recipe](../../../../examples/strands_math_agent/train/sagemaker/README.md) walks through every step with `examples/strands_math_agent/rl_app.py`.
 
 ## 1. Install agentcore-rl-toolkit and SageMaker training SDK
 
@@ -24,14 +24,10 @@ uv pip install -e ".[rollout,gateway]"
 ```
 
 ## 2. Prepare training dataset
-Scripts for preparing AgentCore-compatible dataset are in `src/agentcore_rl_toolkit/backends/sagemaker/prepare_datasets`. For example, to prepare a `gsm8k` dataset, run:
-```bash
-python src/agentcore_rl_toolkit/backends/sagemaker/prepare_datasets/prepare_gsm8k.py \
-    --output-dir /path/to/data/gsm8k
-```
 
-This writes `gsm8k_agent_{train,test}.parquet` — point `dataset_path` / `eval_dataset_path`
-at them in step 3.
+The training and evaluation datasets are Parquet files with a `payload` column, or JSONL
+files whose rows have a `payload` field. Each payload is sent to the agent as its invoke
+payload. Point `dataset_path` / `eval_dataset_path` at them in step 3.
 
 ## 3. Set up config
 

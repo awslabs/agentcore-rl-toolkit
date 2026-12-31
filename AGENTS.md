@@ -287,7 +287,7 @@ Key pieces:
   self-consistent instead of relying on that.
 - `config.py` / `config.yaml.example` — typed dataclass + template; `load_config` silently
   drops unknown YAML keys. Local `config.yaml` is gitignored (holds ARNs).
-- `prepare_datasets/prepare_gsm8k.py` — GSM8K → Parquet. Same payload-first dataset
+- `examples/strands_math_agent/train/sagemaker/prepare_gsm8k.py` — GSM8K → Parquet. Same payload-first dataset
   contract as the verl backend (one `payload` column forwarded verbatim to the
   agent's entrypoint), but read directly by `rollout.load_dataset()` (Parquet or JSONL)
   with no synthesized `prompt` column, since there is no verl dataloader to satisfy.
@@ -323,7 +323,7 @@ via two hook entry points, requiring no changes to slime itself:
 
 - `--custom-generate-function-path agentcore_rl_toolkit.backends.slime.integration.rollout.generate`
 - `--custom-reward-post-process-path agentcore_rl_toolkit.backends.slime.integration.rewards.normalize_episode_rewards`
-- `--custom-config-path /path/to/config.yaml` (see `examples/math_agent/config.yaml.example`)
+- `--custom-config-path /path/to/config.yaml` (see `examples/strands_math_agent/train/slime/config.yaml.example`)
 
 **Key pieces:**
 
@@ -370,12 +370,13 @@ and clones + installs slime + Megatron-LM from source.
 **Running (GSM8K example).**
 
 ```bash
-cd src/agentcore_rl_toolkit/backends/slime/examples/math_agent
+cd examples/strands_math_agent/train/slime
 cp config.yaml.example config.yaml  # fill in rollout_session_backend.agentcore_runtime_arn
 SLIME_DIR=... MODEL_DIR=... TRAIN_DATA_PATH=... MODEL_TYPE=... bash train.sh
 ```
 
-See `examples/math_agent/SETUP.md` for the full walkthrough.
+See `backends/slime/README.md` for installation and `examples/strands_math_agent/train/slime/README.md`
+for the recipe.
 
 **CUDA 13 quirks** (handled inside `train.sh`):
 - `/usr/local/cuda` → `cuda-12.*` confuses TE's cuDNN-frontend into loading two
@@ -469,6 +470,10 @@ Use `examples/strands_migration_agent/evaluate.py` as the reference.
 4. Add `reward.py` with `RewardFunction` implementation
 5. Add `pyproject.toml` with example-specific dependencies
 6. Run `uv sync` in the example folder
+
+Training recipes for an agent live in `examples/{agent_name}/train/{backend}/`, where
+`{backend}` matches the module name under `src/agentcore_rl_toolkit/backends/`. The
+backend directories hold library code and its documentation only.
 
 ### Adding Support for a New Framework
 

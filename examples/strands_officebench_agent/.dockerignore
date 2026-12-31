@@ -12,3 +12,6 @@ uv.lock
 
 # AgentCore CLI project for this example (see README)
 officebench/
+
+# Training recipes
+train/

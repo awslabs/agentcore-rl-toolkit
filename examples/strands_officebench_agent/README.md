@@ -215,6 +215,10 @@ OFFICEBENCH_DIR=/path/to/OfficeBench python test_local.py --task_id 1-1 --subtas
 OFFICEBENCH_DIR=/path/to/OfficeBench python run_local_eval.py --exp_id local_test --limit 10
 ```
 
+## Training
+
+See [Training the OfficeBench agent with verl](train/verl/README.md).
+
 ## File Structure
 
 ```

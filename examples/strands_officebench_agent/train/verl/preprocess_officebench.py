@@ -19,7 +19,7 @@ by default). Each output row has two columns:
 Usage (from the repo root; benchmark, models, and utils are imported from
 examples/strands_officebench_agent, so that directory must be on PYTHONPATH):
     PYTHONPATH=examples/strands_officebench_agent python \
-        src/agentcore_rl_toolkit/backends/verl/examples/office_bench_agent/preprocess_officebench.py \
+        examples/strands_officebench_agent/train/verl/preprocess_officebench.py \
         --s3_input s3://<your-bucket>/officebench/ --out_dir ~/data/officebench
 """
 

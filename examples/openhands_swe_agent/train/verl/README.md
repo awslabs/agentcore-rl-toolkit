@@ -1,9 +1,9 @@
 # SWE agent (rollout-session agent loop)
 
-GRPO for the [`openhands_swe_agent`](../../../../../../examples/openhands_swe_agent)
+GRPO for the [`openhands_swe_agent`](../../)
 on SWE-Gym, validated against SWE-bench Verified. Rollouts run as AgentCore Runtime
 sessions driven by
-[`RolloutSessionAgentLoop`](../../../experimental/verl/rollout_session_agent_loop.py),
+[`RolloutSessionAgentLoop`](../../../../src/agentcore_rl_toolkit/backends/experimental/verl/rollout_session_agent_loop.py),
 with Qwen3-Coder-30B-A3B on Megatron expert parallelism + LoRA and verl's
 separate-async v1 trainer.
 
@@ -35,7 +35,7 @@ protocol client used by this recipe.
 ## Prerequisites
 
 1. **Deploy the agent.** Follow
-   [`examples/openhands_swe_agent/README.md`](../../../../../../examples/openhands_swe_agent/README.md)
+   [`examples/openhands_swe_agent/README.md`](../../README.md)
    — `./deploy.py` builds and pushes the agent image and creates the runtime, the
    execution role, the EC2 capacity provider, the ECR pull-through cache for task
    images, and the DynamoDB session table.

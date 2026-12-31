@@ -1,6 +1,6 @@
 #!/bin/bash
 # FSDP LoRA variant of fsdp_fft_sync_grpo.sh, validated on 8x A100 40GB.
-# Setup and usage: ../../README.md and its linked setup guide.
+# Setup and usage: src/agentcore_rl_toolkit/backends/verl/README.md and its linked setup guide.
 # Load base weights from safetensors to avoid the initial full-model sync OOM.
 set -x
 
