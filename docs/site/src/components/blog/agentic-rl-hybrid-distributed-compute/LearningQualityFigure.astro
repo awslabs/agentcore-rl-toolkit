@@ -1,0 +1,45 @@
+---
+// Training reward and held-out task success for both rollout engines (section 4.2): two charts drawn from the tables inside.
+// The markup is static; figures.js adds the controls, draws the charts and handles clicks and hovers.
+import './figures.css';
+---
+
+<div class="hybrid-rl-fig not-content">
+<div class="fig-combo" id="fig-learning">
+<div class="chart-legend" aria-hidden="true"><span><i style="background: var(--series-trn)"></i>Trainium rollout</span><span><i style="background: var(--series-gpu)"></i>GPU rollout</span><span><i class="k-ref"></i>Base model (held-out)</span></div>
+<div class="combo-panels">
+<div class="fig-chart sub" id="fig-reward" data-static data-tables="#fig-learning-data">
+<svg class="chart" role="img" aria-label="Line chart of mean training reward per epoch for Trainium and GPU rollouts. The values are in the data table below."></svg>
+<div class="chart-tip" role="status" aria-live="polite"></div>
+</div>
+<div class="fig-chart sub" id="fig-heldout" data-kind="bars" data-tables="#fig-learning-data">
+<svg class="chart" role="img" aria-label="Bar chart of held-out task success rate on the H100 eval engine, mean and standard deviation over eval runs, for the GPU-rollout and Trainium-rollout checkpoints on the full test set and its two subsets, test_normal and test_challenge, with the base model as a dashed reference line. The values are in the data table below."></svg>
+<div class="chart-tip" role="status" aria-live="polite"></div>
+</div>
+</div>
+<details class="chart-table" id="fig-learning-data" open>
+<summary>Data table</summary>
+<!-- Edit the results here: both charts read these tables. Bars: columns are series, data-role="reference" draws the
+     dashed line, a cell's data-sd draws an error bar. -->
+<table data-chart="reward" data-title="Mean training reward per epoch" data-xlabel="epoch (5 training steps each)" data-decimals="3" data-unit="" data-empty="the first epoch ends at step 5">
+<thead><tr><th>Training reward (mean per epoch)</th><th data-x="1" data-step="5">epoch 1 (steps 1–5)</th><th data-x="2" data-step="10">epoch 2 (steps 6–10)</th><th data-x="3" data-step="15">epoch 3 (steps 11–15)</th><th data-x="4" data-step="20">epoch 4 (steps 16–20)</th></tr></thead>
+<tbody>
+<tr data-series="trn" data-short="Trainium"><th scope="row">Trainium rollout</th><td>0.929</td><td>0.941</td><td>0.952</td><td>0.964</td></tr>
+<tr data-series="gpu" data-short="GPU"><th scope="row">GPU rollout</th><td>0.935</td><td>0.940</td><td>0.951</td><td>0.967</td></tr>
+</tbody>
+</table>
+<table data-chart="bars" data-title="Held-out task success rate" data-decimals="1" data-unit="%" data-max="100">
+<thead><tr><th>Task success rate (H100 eval engine, mean ± SD of 5 runs)</th><th data-series="base" data-role="reference">Base model</th><th data-series="trn">Trainium rollout</th><th data-series="gpu">GPU rollout</th></tr></thead>
+<tbody>
+<tr><th scope="row" data-label="test" data-note="all 585 tasks" data-note-short="585 tasks">test: all 585 tasks</th><td>55.0%</td><td data-sd="0.2">66.2% ± 0.2</td><td data-sd="0.7">66.5% ± 0.7</td></tr>
+<tr><th scope="row" data-label="test_normal" data-note="168 normal tasks" data-note-short="168 normal">test_normal: 168 normal tasks</th><td>72.0%</td><td data-sd="0.8">85.5% ± 0.8</td><td data-sd="1.3">86.8% ± 1.3</td></tr>
+<tr><th scope="row" data-label="test_challenge" data-note="417 challenging tasks" data-note-short="417 challenging">test_challenge: 417 challenging tasks</th><td>48.2%</td><td data-sd="0.4">58.4% ± 0.4</td><td data-sd="0.7">58.4% ± 0.7</td></tr></tbody>
+</table>
+</details>
+<p class="fig-caption">Training reward: the mean per epoch (5 training steps each) with each rollout engine. Held-out task success: the best performing checkpoints on the development set, all on the same H100 eval engine; bars are the mean of five eval runs per checkpoint, error bars one standard deviation across the runs, and the dashed line the base model (one run). The test set (585 tasks) splits into test_normal, its 168 normal tasks, and test_challenge, its 417 challenging tasks. Hover or focus a chart for values.</p>
+</div>
+</div>
+
+<script>
+	import './figures.js';
+</script>

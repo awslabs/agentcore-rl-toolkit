@@ -1,0 +1,123 @@
+/* Figures for the blog post "Enabling Agentic RL over Hybrid and Distributed Compute".
+   Every rule is scoped under .hybrid-rl-fig, which each figure component puts on its wrapper together with
+   Starlight's not-content class, so these rules and the site's content styles stay apart. */
+
+/* The figures keep their light palette in both site themes: the diagrams draw with dark ink. */
+.hybrid-rl-fig { --text: #111111; --muted: #636363; --rule: #cecece; --accent: #3c70e4; --bg-soft: #e2e2e2;
+  color-scheme: light; color: var(--text); margin: 2rem 0 1.5rem; font-size: 16px; line-height: 1.6; }
+.hybrid-rl-fig *, .hybrid-rl-fig *::before, .hybrid-rl-fig *::after { box-sizing: border-box; }
+
+.hybrid-rl-fig .fig-dynamic svg { width: 100%; height: auto; display: block; }
+.hybrid-rl-fig .fig-dynamic [data-id] { transition: opacity 0.35s ease; }
+.hybrid-rl-fig .fig-dynamic.stepping [data-id]:not(.on) { opacity: 0.2; }
+.hybrid-rl-fig .fig-dynamic.stepping .on .edge { stroke: #3c70e4; stroke-width: 2; stroke-dasharray: 7 5; animation: fig-march 0.9s linear infinite; }
+.hybrid-rl-fig .fig-dynamic.stepping .on .box { stroke: #3c70e4; stroke-width: 1.8; }
+.hybrid-rl-fig .fig-dynamic.stepping .on rect.box { fill: #dde3f8; }
+.hybrid-rl-fig .fig-dynamic .clickable { cursor: pointer; }
+.hybrid-rl-fig .fig-dynamic .clickable:hover .box, .hybrid-rl-fig .fig-dynamic .clickable:focus .box, .hybrid-rl-fig .fig-dynamic .picked .box { stroke: #3c70e4; stroke-width: 1.8; }
+.hybrid-rl-fig .fig-dynamic .clickable:focus, .hybrid-rl-fig .fig-dynamic .goto:focus { outline: none; }
+.hybrid-rl-fig .fig-dynamic .goto { cursor: pointer; }
+.hybrid-rl-fig .fig-dynamic .goto:hover circle, .hybrid-rl-fig .fig-dynamic .goto:focus circle { stroke: #141414; stroke-width: 2.5; }
+.hybrid-rl-fig .fig-dynamic .flag .badge { fill: #3c70e4; }
+.hybrid-rl-fig .fig-dynamic .flag text { fill: #fff; fill-opacity: 1; }
+@keyframes fig-march { to { stroke-dashoffset: -24; } }
+.hybrid-rl-fig .fig-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 8px; font: 13px "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.hybrid-rl-fig .fig-controls button { font: inherit; border: 1.2px solid #141414; background: #f6f6f6; color: #141414; padding: 3px 10px; cursor: pointer; border-radius: 0; }
+.hybrid-rl-fig .fig-controls button:hover { background: #dde3f8; }
+.hybrid-rl-fig .fig-controls .fig-dots { display: inline-flex; gap: 4px; }
+.hybrid-rl-fig .fig-controls .fig-dots button { min-width: 2rem; padding: 3px 0; }
+.hybrid-rl-fig .fig-controls .fig-dots button[aria-selected="true"] { background: #3c70e4; border-color: #3c70e4; color: #fff; }
+.hybrid-rl-fig .fig-controls .fig-label { color: #636363; margin-left: 4px; }
+.hybrid-rl-fig .fig-controls .fig-all { margin-left: auto; }
+.hybrid-rl-fig .fig-panel { min-height: 3.6em; padding: 0.6rem 0.9rem; border: 1.2px solid #141414; background: #f6f6f6; font: 13px/1.55 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #141414; }
+.hybrid-rl-fig .fig-panel strong { display: block; margin-bottom: 0.2rem; color: #3c70e4; }
+.hybrid-rl-fig .fig-dynamic.enhanced .fig-fallback { display: none; }
+.hybrid-rl-fig .fig-fallback { font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: #3b3b3b; }
+.hybrid-rl-fig .fig-caption { color: #636363; font-size: 15px; line-height: 1.5; margin: 14px auto 0; max-width: 640px; }
+.hybrid-rl-fig .fig-steps { list-style: none; counter-reset: fig-step; padding-left: 0; margin: 1rem 0 1.4rem; }
+.hybrid-rl-fig .fig-steps > li { counter-increment: fig-step; position: relative; margin: 0.25rem 0; padding: 0.45rem 0.7rem 0.45rem 2.7rem; border: 1.2px solid transparent; }
+.hybrid-rl-fig .fig-steps > li::before { content: counter(fig-step); position: absolute; left: 0.65rem; top: 0.62rem; width: 1.4rem; height: 1.4rem; border-radius: 50%; background: #3c70e4; color: #fff; font: 700 12px/1.4rem "IBM Plex Mono", ui-monospace, Menlo, monospace; text-align: center; }
+.hybrid-rl-fig .fig-steps.linked > li { cursor: pointer; }
+.hybrid-rl-fig .fig-steps.linked > li:hover { background: #f6f6f6; }
+.hybrid-rl-fig .fig-steps.linked > li:focus-visible { outline: 2px solid #3c70e4; outline-offset: 1px; }
+.hybrid-rl-fig .fig-steps > li.active { background: #dde3f8; border-color: #3c70e4; }
+.hybrid-rl-fig .fig-chart { --series-trn: #3c70e4; --series-gpu: #f47230; --ink: #141414; --ink-2: #636363; --grid: #dcdcdc; --axis: #b5b5b5; --surface: #f6f6f6; position: relative; padding: 16px 20px 12px; background: var(--surface); border: 1.2px solid #141414; }
+.hybrid-rl-fig .fig-chart .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; color: var(--ink); margin: 0 0 2px; }
+.hybrid-rl-fig .fig-chart .chart-legend i { display: inline-block; width: 18px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 7px; }
+.hybrid-rl-fig .fig-chart svg.chart { display: block; width: 100%; height: auto; font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; }
+.hybrid-rl-fig .fig-chart:not(.enhanced) .chart-legend, .hybrid-rl-fig .fig-chart:not(.enhanced) svg.chart { display: none; }
+.hybrid-rl-fig .fig-chart .c-title { font-size: 14px; font-weight: 600; fill: var(--ink); }
+.hybrid-rl-fig .fig-chart .c-tick { font-size: 12px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.hybrid-rl-fig .fig-chart .c-xlabel, .hybrid-rl-fig .fig-chart .c-empty { font-size: 12.5px; fill: var(--ink-2); }
+.hybrid-rl-fig .fig-chart .c-end { font-size: 13px; fill: var(--ink); }
+.hybrid-rl-fig .fig-chart .c-end tspan.v { font-weight: 600; }
+.hybrid-rl-fig .fig-chart .c-grid { stroke: var(--grid); stroke-width: 1; }
+.hybrid-rl-fig .fig-chart .c-axis { stroke: var(--axis); stroke-width: 1; }
+.hybrid-rl-fig .fig-chart .c-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.hybrid-rl-fig .fig-chart .c-dot { stroke: var(--surface); stroke-width: 2; }
+.hybrid-rl-fig .fig-chart .c-line.dashed { stroke-dasharray: 6 4; stroke-width: 1.75; }
+.hybrid-rl-fig .fig-chart .c-dot.hollow { fill: var(--surface); stroke-width: 2; }
+.hybrid-rl-fig .fig-chart .chart-legend i.k-style { width: 26px; background: var(--ink-2); }
+.hybrid-rl-fig .fig-chart .chart-legend i.k-style.dashed { width: 26px; background: repeating-linear-gradient(90deg, var(--ink-2) 0 6px, transparent 6px 10px); }
+.hybrid-rl-fig .fig-chart .c-cross { stroke: var(--ink-2); stroke-width: 1; visibility: hidden; }
+.hybrid-rl-fig .fig-chart .c-hit { fill: transparent; cursor: crosshair; }
+.hybrid-rl-fig .fig-chart .c-hit:focus { outline: none; }
+.hybrid-rl-fig .fig-chart .c-hit:focus-visible + .c-focus { visibility: visible; }
+.hybrid-rl-fig .fig-chart .c-focus { fill: none; stroke: #3c70e4; stroke-width: 1.5; visibility: hidden; }
+.hybrid-rl-fig .fig-chart .c-new { animation: c-draw 0.7s ease forwards; }
+.hybrid-rl-fig .fig-chart .c-dot-new { opacity: 0; animation: c-fade 0.25s ease 0.6s forwards; }
+@keyframes c-draw { to { stroke-dashoffset: 0; } }
+@keyframes c-fade { to { opacity: 1; } }
+.hybrid-rl-fig .fig-chart .chart-tip { position: absolute; display: none; pointer-events: none; z-index: 2; padding: 6px 10px; background: #fff; border: 1px solid rgba(11,11,11,0.14); box-shadow: 0 2px 8px rgba(0,0,0,0.10); font-size: 13px; line-height: 1.5; color: var(--ink); white-space: nowrap; }
+.hybrid-rl-fig .fig-chart .chart-tip .x { color: var(--ink-2); font-size: 12px; }
+.hybrid-rl-fig .fig-chart .chart-tip .key { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 7px; }
+.hybrid-rl-fig .fig-chart .chart-tip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.hybrid-rl-fig .fig-chart .chart-tip .n { color: var(--ink-2); margin-left: 6px; }
+.hybrid-rl-fig .fig-chart .chart-status { font-size: 13px; color: var(--ink-2); margin: 0 0 4px; min-height: 1.2em; }
+.hybrid-rl-fig .fig-chart details.chart-table { margin-top: 6px; font-size: 14px; }
+.hybrid-rl-fig .fig-chart details.chart-table summary { cursor: pointer; color: var(--ink-2); }
+.hybrid-rl-fig .fig-chart details.chart-table table { margin: 0.6rem 0; font-size: 0.88rem; background: #fff; }
+.hybrid-rl-fig .fig-chart .chart-legend i.k-bar { width: 11px; height: 11px; border-radius: 2px; }
+.hybrid-rl-fig .fig-chart .chart-legend i.k-ref { height: 0; border-top: 1.5px dashed var(--ink-2); background: none; }
+.hybrid-rl-fig .fig-chart .c-val { font-size: 12.5px; font-weight: 600; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.hybrid-rl-fig .fig-chart .c-group { font-size: 13px; fill: var(--ink); }
+.hybrid-rl-fig .fig-chart .c-group.small { font-size: 12px; }
+.hybrid-rl-fig .fig-chart .c-val.small { font-size: 11.5px; }
+.hybrid-rl-fig .fig-chart .c-ref { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.hybrid-rl-fig .fig-chart .c-sd { stroke-width: 1.5; fill: none; opacity: 0.55; }
+.hybrid-rl-fig .fig-chart .c-err { stroke: var(--ink); stroke-width: 1.5; stroke-linecap: round; }
+.hybrid-rl-fig .fig-chart .c-reflabel { font-size: 12px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.hybrid-rl-fig .fig-chart .chart-tip .key.ref { height: 0; border-top: 1.5px dashed var(--ink-2); background: none; }
+.hybrid-rl-fig .fig-chart[data-kind="bars"] .c-hit { cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .hybrid-rl-fig .fig-dynamic [data-id] { transition: none; }
+  .hybrid-rl-fig .fig-dynamic.stepping .on .edge { animation: none; stroke-dasharray: none; }
+  .hybrid-rl-fig .fig-chart .c-new, .hybrid-rl-fig .fig-chart .c-dot-new { animation: none; opacity: 1; stroke-dashoffset: 0; }
+}
+.hybrid-rl-fig .fig-chart details.chart-table table, .hybrid-rl-fig .fig-combo details.chart-table table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: 0.95rem; }
+.hybrid-rl-fig .fig-chart details.chart-table th, .hybrid-rl-fig .fig-chart details.chart-table td, .hybrid-rl-fig .fig-combo details.chart-table th, .hybrid-rl-fig .fig-combo details.chart-table td { border: 1px solid var(--rule); padding: 0.5rem 0.7rem; text-align: left; vertical-align: top; }
+.hybrid-rl-fig .fig-chart details.chart-table th, .hybrid-rl-fig .fig-combo details.chart-table th { background: #f6f6f6; }
+.hybrid-rl-fig .fig-chart details.chart-table td:not(:first-child), .hybrid-rl-fig .fig-chart details.chart-table th:not(:first-child), .hybrid-rl-fig .fig-combo details.chart-table td:not(:first-child), .hybrid-rl-fig .fig-combo details.chart-table th:not(:first-child) { text-align: center; }
+.hybrid-rl-fig .fig-chart details.chart-table td, .hybrid-rl-fig .fig-combo details.chart-table td { font-variant-numeric: tabular-nums; }
+.hybrid-rl-fig .fig-chart, .hybrid-rl-fig .fig-combo { --series-trn: #3c70e4; --series-gpu: #f47230; --ink: #141414; --ink-2: #636363; --grid: #dcdcdc; --axis: #b5b5b5; --surface: #f6f6f6; position: relative; padding: 16px 20px 12px; background: var(--surface); border: 1.2px solid #141414; }
+.hybrid-rl-fig .fig-combo .combo-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; }
+@media (max-width: 640px) {
+  .hybrid-rl-fig .fig-combo .combo-panels { grid-template-columns: minmax(0, 1fr); }
+}
+.hybrid-rl-fig .fig-combo .fig-chart.sub { margin: 0; padding: 0; border: 0; background: none; min-width: 0; }
+.hybrid-rl-fig .fig-combo .chart-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; color: var(--ink); margin: 0 0 2px; }
+.hybrid-rl-fig .fig-combo .chart-legend i { display: inline-block; width: 18px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 7px; }
+.hybrid-rl-fig .fig-combo .chart-legend i.k-bar { width: 11px; height: 11px; border-radius: 2px; }
+.hybrid-rl-fig .fig-combo .chart-legend i.k-ref { height: 0; border-top: 1.5px dashed var(--ink-2); background: none; }
+.hybrid-rl-fig .fig-combo:not(.enhanced) .chart-legend, .hybrid-rl-fig .fig-combo:not(.enhanced) .combo-panels { display: none; }
+.hybrid-rl-fig .fig-combo details.chart-table { margin-top: 6px; font-size: 14px; }
+.hybrid-rl-fig .fig-combo details.chart-table summary { cursor: pointer; color: var(--ink-2); }
+.hybrid-rl-fig .fig-combo details.chart-table table { margin: 0.6rem 0; font-size: 0.88rem; background: #fff; }
+@media (prefers-reduced-motion: reduce) {
+  .hybrid-rl-fig .fig-chart .c-new, .hybrid-rl-fig .fig-chart .c-dot-new { animation: none; opacity: 1; stroke-dashoffset: 0; }
+}
+
+/* On the site the step-through diagrams sit on their own light panel, like the charts. */
+.hybrid-rl-fig .fig-dynamic { background: #ececec; padding: 16px 16px 12px; }
+/* Wide data tables scroll inside the figure instead of widening the page. */
+.hybrid-rl-fig details.chart-table { overflow-x: auto; }
