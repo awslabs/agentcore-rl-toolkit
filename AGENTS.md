@@ -371,7 +371,8 @@ cp config.yaml.example config.yaml  # fill in rollout_session_backend.agentcore_
 SLIME_DIR=... MODEL_DIR=... TRAIN_DATA_PATH=... MODEL_TYPE=... bash train.sh
 ```
 
-See `examples/strands_math_agent/train/slime/SETUP.md` for the full walkthrough.
+See `backends/slime/README.md` for installation and `examples/strands_math_agent/train/slime/README.md`
+for the recipe.
 
 **CUDA 13 quirks** (handled inside `train.sh`):
 - `/usr/local/cuda` → `cuda-12.*` confuses TE's cuDNN-frontend into loading two
