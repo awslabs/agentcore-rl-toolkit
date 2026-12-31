@@ -231,11 +231,24 @@ the payload-first contract does not provide.
 
 ## Examples
 
-- [GSM8K with FSDP full fine-tuning](../../../../examples/strands_math_agent/train/verl/)
-- [MigrationBench with Megatron and LoRA](../../../../examples/strands_migration_agent/train/verl/)
+- [GSM8K math agent](../../../../examples/strands_math_agent/train/verl/): FSDP full
+  fine-tuning, FSDP LoRA, and Megatron LoRA
+- [MigrationBench](../../../../examples/strands_migration_agent/train/verl/): Megatron LoRA
+  on Qwen3-Coder-30B-A3B and Qwen3.6-27B
+- [OfficeBench](../../../../examples/strands_officebench_agent/train/verl/): Megatron LoRA on
+  Qwen3.6-27B
+- [HSCodeComp search agent](../../../../examples/strands_search_agent/train/verl/): FSDP LoRA
+  on Qwen3.6-27B
+- [GWAS Catalog and Open Targets agents](../../../../examples/strands_biomedical_db_agent/train/verl/):
+  Megatron LoRA on Qwen3.6-27B
+- [TMAX agent](../../../../examples/tmax_agent/train/verl/): Megatron LoRA, synchronous and
+  asynchronous GRPO on Qwen3.5-9B
+- [SWE-Gym with OpenHands](../../../../examples/openhands_swe_agent/train/verl/): the
+  experimental `RolloutSessionAgentLoop` with Megatron expert parallelism and LoRA on
+  Qwen3-Coder-30B-A3B
 - [Public setup guide](../../../../docs/site/src/content/docs/guides/verl-backend-setup.md)
 
-Each recipe separates verl configuration in its shell script from
+Each shell-script recipe separates verl configuration in its shell script from
 `AgentCoreAgentLoop` kwargs in `agentcore_agent.yaml`. Shell-script arguments accept
 Hydra overrides, but loop kwargs are loaded worker-side and are not CLI-addressable;
 edit the YAML or use `${oc.env:...}` interpolation.

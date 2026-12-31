@@ -92,11 +92,14 @@ CUDA_VISIBLE_DEVICES=0 vllm serve Qwen/Qwen3-4B-Instruct-2507 --max-model-len 81
 ## Run RL App
 
 `rl_app.py` uses [`AgentCoreRuntimeApp`](../../designs/agentcore_runtime_app.md),
-reads model config from `_config`, and returns `{"reward": float}`. It supports the
-[verl](../../src/agentcore_rl_toolkit/backends/verl/README.md),
-[Tinker API](../../src/agentcore_rl_toolkit/backends/tinker_api/README.md),
-[slime](../../docs/site/src/content/docs/guides/slime-backend-setup.md), and
-[SageMaker](../../src/agentcore_rl_toolkit/backends/sagemaker/SETUP.md) backends.
+reads model config from `_config`, and returns `{"reward": float}`. These backends train it:
+
+| Backend | Setup | Recipe |
+|---|---|---|
+| verl | [verl backend](../../src/agentcore_rl_toolkit/backends/verl/README.md) | [`train/verl/`](train/verl/) |
+| Tinker API | [Tinker API backend](../../src/agentcore_rl_toolkit/backends/tinker_api/README.md) | [`train/tinker_api/`](train/tinker_api/) |
+| slime | [slime backend](../../src/agentcore_rl_toolkit/backends/slime/README.md) | [`train/slime/`](train/slime/) |
+| SageMaker | [SageMaker backend](../../src/agentcore_rl_toolkit/backends/sagemaker/SETUP.md) | [`train/sagemaker/`](train/sagemaker/) |
 
 ```bash
 python rl_app.py

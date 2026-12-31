@@ -215,6 +215,13 @@ OFFICEBENCH_DIR=/path/to/OfficeBench python test_local.py --task_id 1-1 --subtas
 OFFICEBENCH_DIR=/path/to/OfficeBench python run_local_eval.py --exp_id local_test --limit 10
 ```
 
+## Training
+
+[`train/verl/`](train/verl/) trains this agent with GRPO on verl, using Megatron and LoRA
+on Qwen3.6-27B. Its `preprocess_officebench.py` builds the training and validation Parquet
+files from the tasks uploaded in [step 1](#1-preprocess-tasks-upload-to-s3). See the
+[verl backend](../../src/agentcore_rl_toolkit/backends/verl/README.md) for setup.
+
 ## File Structure
 
 ```
