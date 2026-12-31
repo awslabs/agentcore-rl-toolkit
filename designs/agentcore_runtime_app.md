@@ -261,17 +261,20 @@ Each invocation supplies its own session ID and complete application payload:
 
 ```python
 from agentcore_rl_toolkit import AgentCoreHttpClient
+from agentcore_rl_toolkit.runtime.training_config import with_training_config
 
 async with AgentCoreHttpClient(runtime_arn) as client:
-    task = {
-        "question": "What is 2 + 2?",
-        "_config": {"base_url": gateway_url, "model_id": model_id, "api_key": session_id},
-    }
+    task = with_training_config(
+        {"question": "What is 2 + 2?"}, base_url=gateway_url, model_id=model_id, api_key=session_id
+    )
     handle = await client.invoke(task, session_id=session_id, background=True)
     result = await handle.result(timeout=600)
     # Save both IDs to retrieve this invocation from another client later.
     restored = client.get_invocation(session_id=session_id, invocation_id=handle.invocation_id)
 ```
+
+Training backends build each task with `with_training_config`, which adds `_config` and
+rejects a task that already sets `_config` or `_agentcore_runtime`.
 
 `invoke()` defaults to foreground execution and returns the handler's JSON value.
 With `background=True`, it returns an `InvocationHandle`. `handle.status()` reads
