@@ -38,6 +38,7 @@ from agentcore_rl_toolkit.concurrency.ray_adapters import RayPrioritySemaphore, 
 from agentcore_rl_toolkit.rollout_gateway import BaseTrace, TraceRecord
 from agentcore_rl_toolkit.rollout_session.errors import RolloutContractError
 from agentcore_rl_toolkit.rollout_session.factory import make_session
+from agentcore_rl_toolkit.runtime.training_config import validate_task, with_training_config
 
 from .gateway_host import GatewayHandle, get_or_start_gateway
 
@@ -199,14 +200,9 @@ class AgentCoreAgentLoop(AgentLoopBase):
         # is a config error that would hit every rollout — raise it loudly rather
         # than degrading each rollout into an inert row.
         payload = self._build_payload(kwargs)
-        task = {
-            **payload,
-            "_config": {
-                "base_url": f"{self._gateway.base_url}/v1",
-                "model_id": self.model_id,
-                "api_key": sid,
-            },
-        }
+        task = with_training_config(
+            payload, base_url=f"{self._gateway.base_url}/v1", model_id=self.model_id, api_key=sid
+        )
 
         await self._gateway.create_session(
             sid,
@@ -391,9 +387,7 @@ class AgentCoreAgentLoop(AgentLoopBase):
         """
         payload = kwargs.get("payload")
         if isinstance(payload, dict):
-            if "_config" in payload or "_agentcore_runtime" in payload:
-                raise ValueError("Dataset payload must not contain reserved fields '_config' or '_agentcore_runtime'")
-            return payload
+            return validate_task(payload)
         raise ValueError(
             "Cannot build the agent payload: the dataset row has no `payload` column. "
             "Author rows with a `payload` column holding the agent's exact invoke "

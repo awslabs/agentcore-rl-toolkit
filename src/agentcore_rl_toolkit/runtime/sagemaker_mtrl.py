@@ -27,6 +27,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .training_config import validate_task, with_training_config
+
 #: SageMaker's RFT Runtime Service endpoints, ``https://job-runtime[.<stage>].sagemaker[-fips].<region>.api.aws``.
 TRUSTED_ENDPOINT = r"https://job-runtime\.(?:[a-z0-9-]+\.)?sagemaker(?:-fips)?\.[a-z0-9-]+\.api\.aws"
 # The inference headers SageMaker attributes a trajectory by; `make_inference_headers` builds them.
@@ -213,13 +215,9 @@ class _MtrlRollout:
         row = self.adapter.row(self.request)
         if not isinstance(row, dict):
             raise TypeError(f"SageMaker MTRL row must be a JSON object, got {type(row).__name__}")
-        if "_config" in row:
-            raise ValueError("SageMaker MTRL row must not contain reserved field '_config'")
+        validate_task(row)
         # The SDK's proxy sends whichever headers it can build, so an unattributed call would pass.
         if not _TRAJECTORY_HEADERS <= make_inference_headers(self.request["metadata"]).keys():
             raise ValueError("SageMaker MTRL metadata must name both the job and the trajectory")
         proxy = get_inference_proxy()
-        return {
-            **row,
-            "_config": {"base_url": proxy.base_url, "model_id": proxy.model_id, "api_key": proxy.api_key},
-        }
+        return with_training_config(row, base_url=proxy.base_url, model_id=proxy.model_id, api_key=proxy.api_key)

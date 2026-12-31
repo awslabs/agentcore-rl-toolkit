@@ -28,6 +28,7 @@ from agentcore_rl_toolkit.rollout_gateway.server import FilteredAccessLogger
 from agentcore_rl_toolkit.rollout_session.agentcore_http_session import AgentCoreHttpSession
 from agentcore_rl_toolkit.rollout_session.errors import RolloutContractError
 from agentcore_rl_toolkit.runtime import AgentCoreHttpClient
+from agentcore_rl_toolkit.runtime.training_config import with_training_config
 
 from .data import Episode, training_data
 
@@ -118,17 +119,8 @@ async def rollout(
     session_rate_limiter: RateLimiter,
     temperature: float = 1.0,
 ) -> Episode:
-    if "_config" in payload:
-        raise ValueError("Dataset payload must not contain reserved field '_config'")
     sid = str(uuid.uuid4())
-    task = {
-        **payload,
-        "_config": {
-            "base_url": base_url,
-            "model_id": config.base_model,
-            "api_key": sid,
-        },
-    }
+    task = with_training_config(payload, base_url=base_url, model_id=config.base_model, api_key=sid)
     gateway.create_session(
         sid,
         sampling_defaults={"max_new_tokens": config.max_new_tokens, "temperature": temperature, "top_p": 1.0},

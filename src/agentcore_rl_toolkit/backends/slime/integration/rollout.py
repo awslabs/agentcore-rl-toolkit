@@ -47,6 +47,7 @@ from agentcore_rl_toolkit.rollout_gateway.gateway import RolloutGateway
 from agentcore_rl_toolkit.rollout_gateway.sampling_backends.sglang_http import SglangHttpBackend
 from agentcore_rl_toolkit.rollout_session.errors import RolloutContractError
 from agentcore_rl_toolkit.rollout_session.factory import make_session, resolve_backend
+from agentcore_rl_toolkit.runtime.training_config import validate_task, with_training_config
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +119,7 @@ async def generate(args: Namespace, sample: Sample, sampling_params: dict[str, A
     sid = str(uuid.uuid4())
     sample.session_id = sid
     # The session id doubles as the gateway's trajectory key, carried in the api-key slot.
-    task = {**payload, "_config": {"base_url": service.base_url, "model_id": service.model_id, "api_key": sid}}
+    task = with_training_config(payload, base_url=service.base_url, model_id=service.model_id, api_key=sid)
 
     service.gateway.create_session(
         sid,
@@ -173,9 +174,7 @@ def _build_payload(sample: Sample) -> dict[str, Any]:
         raise ValueError(
             "Dataset row has no `payload` field in its metadata. " 'Author rows as {"metadata": {"payload": {...}}}.'
         )
-    if "_config" in payload:
-        raise ValueError("Dataset payload must not contain reserved field '_config'")
-    return payload
+    return validate_task(payload)
 
 
 def _agent_reward(result: dict[str, Any]) -> float | None:

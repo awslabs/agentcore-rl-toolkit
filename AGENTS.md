@@ -83,6 +83,8 @@ for the full API.
 Training uses `AgentCoreRuntimeApp` with `@app.entrypoint`. The trainer sends task
 fields plus `_config` (model endpoint, model ID, capture-session API key), requests
 background execution, and retrieves the scalar `reward` through HTTP `start/get`.
+Backends add `_config` with `runtime.training_config.with_training_config`, which also
+rejects tasks that already set `_config` or `_agentcore_runtime`.
 The rollout gateway captures token IDs, logprobs, and loss masks independently.
 `AgentCoreHttpSession` owns per-rollout session cleanup.
 

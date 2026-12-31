@@ -9,6 +9,7 @@ from typing import Any
 from agentcore_rl_toolkit.rollout_gateway import BaseTrace, TraceRecord
 from agentcore_rl_toolkit.rollout_session.agentcore_http_session import AgentCoreHttpSession
 from agentcore_rl_toolkit.runtime import AgentCoreHttpClient
+from agentcore_rl_toolkit.runtime.training_config import with_training_config
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,7 @@ async def run_one_rollout(
     computation. Returns reward=0.0 on failure.
     """
     sid = str(uuid.uuid4())
+    task = with_training_config(payload, base_url=base_url, model_id=model_id, api_key=sid)
     gateway.create_session(
         sid,
         sampling_defaults=sampling_defaults,
@@ -68,7 +70,6 @@ async def run_one_rollout(
     )
 
     result: dict[str, Any] = {}
-    task = {**payload, "_config": {"base_url": base_url, "model_id": model_id, "api_key": sid}}
     try:
         async with AgentCoreHttpSession.with_client(sid, client) as session:
             dump = await asyncio.wait_for(session.run(task), max_rollout_time)
