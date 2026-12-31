@@ -160,9 +160,11 @@ the 50-task sample (1 attempt, on AgentCore Runtime, run before the agents share
 [WideSearch](https://github.com/ByteDance-Seed/WideSearch) (the 100 English tasks): each query asks for every entity of
 a set with its attributes, as one Markdown table (e.g. the GDP growth of every Sub-Saharan African country for
 2022-2024). The agent follows the official protocol: its system prompt and tools (`search_global`, `text_browser_view`),
-50 turns, 256K context, and one forced answer when the turns run out. The reward is the official evaluation's item F1,
-with Claude Sonnet 4.5 as its judge; row F1 and success (the whole table correct) are reported too. Pages of the
-benchmark and its paper are blocked.
+50 turns, 256K context, and one forced answer when the turns run out. The reward is the official evaluation's item F1;
+row F1 and success (the whole table correct) are reported too. Pages of the benchmark and its paper are blocked.
+
+Differences from the official setup: Claude Sonnet 4.5 as the judge (officially GPT-4.1), at most 25 results per search,
+no effect of `summary_type` and `use_english`, and pages summarized by gpt-oss-120b.
 
 ```bash
 uv pip install -e ".[widesearch]"
