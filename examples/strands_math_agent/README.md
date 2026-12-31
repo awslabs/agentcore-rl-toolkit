@@ -92,14 +92,8 @@ CUDA_VISIBLE_DEVICES=0 vllm serve Qwen/Qwen3-4B-Instruct-2507 --max-model-len 81
 ## Run RL App
 
 `rl_app.py` uses [`AgentCoreRuntimeApp`](../../designs/agentcore_runtime_app.md),
-reads model config from `_config`, and returns `{"reward": float}`. These backends train it:
-
-| Backend | Setup | Recipe |
-|---|---|---|
-| verl | [verl backend](../../src/agentcore_rl_toolkit/backends/verl/README.md) | [`train/verl/`](train/verl/) |
-| Tinker API | [Tinker API backend](../../src/agentcore_rl_toolkit/backends/tinker_api/README.md) | [`train/tinker_api/`](train/tinker_api/) |
-| slime | [slime backend](../../src/agentcore_rl_toolkit/backends/slime/README.md) | [`train/slime/`](train/slime/) |
-| SageMaker | [SageMaker backend](../../src/agentcore_rl_toolkit/backends/sagemaker/SETUP.md) | [`train/sagemaker/`](train/sagemaker/) |
+reads model config from `_config`, and returns `{"reward": float}`. Its training recipes
+are in [`train/`](train/), one directory per training backend.
 
 ```bash
 python rl_app.py
