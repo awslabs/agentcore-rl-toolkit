@@ -139,7 +139,7 @@ port](https://github.com/vllm-project/vllm-neuron/pull/54) of the
 the RL rollout load. In the first RL step it generated 75.7 output tokens per
 second, and 20 of 72 rollouts timed out. On the same step and hardware, [our
 optimized serving path](https://github.com/vllm-project/vllm-neuron/pull/131) in
-vLLM-Neuron generats 640–800 tokens per second with no timeouts.
+vLLM-Neuron generates 640–800 tokens per second with no timeouts.
 
 ### 3.2 Updating the Policy Without Restarting Inference
 
@@ -213,7 +213,7 @@ epochs. We evaluate on the development set every five steps and select the
 checkpoint with the highest development-set task success rate. We evaluate the
 selected checkpoints on the held-out test_normal and test_challenge splits. A
 detailed experiment configuration can be found in this
-[tutorial](/agentcore-rl-toolkit/guides/skyrl-hybrid-training/).
+[tutorial](/agentcore-rl-toolkit/examples/trn_gpu_hybrid_training/).
 
 ### 4.2 Learning Quality
 
@@ -295,13 +295,13 @@ Getting started takes three steps:
 1. Deploy the AppWorld agent to AgentCore Runtime and start the SkyRL trainer on
    a GPU host.
 2. Start a `trn2.48xlarge` EC2 instance with read access to the trainer's
-   checkpoint storage. Following the
+   checkpoint storage. Follow the
    [guide](https://github.com/vllm-project/vllm-neuron/pull/131) to set up the
    instance and start the vLLM-Neuron engine, then point SkyRL to it.
 3. Point ART's training loop at SkyRL and run the example.
 
 A detailed guide and configuration for reproducing the hybrid RL result is in
-[hybrid training example](/agentcore-rl-toolkit/guides/skyrl-hybrid-training/)
+[hybrid training example](/agentcore-rl-toolkit/examples/trn_gpu_hybrid_training/)
 and the [external sampling
 guide](https://github.com/awslabs/agentcore-rl-toolkit/blob/main/src/agentcore_rl_toolkit/backends/tinker_api/skyrl/serving/README.md).
 
