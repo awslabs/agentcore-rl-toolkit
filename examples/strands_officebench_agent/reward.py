@@ -514,7 +514,11 @@ class OfficeBenchReward(RewardFunction):
         """
         for eval_item in evaluation_config:
             function_name = eval_item["function"]
-            args = _normalize_eval_args(eval_item["args"])
+            args = dict(eval_item["args"])
+            # Some OfficeBench checks give the Excel file next to "args" instead of inside it.
+            if "file" in eval_item:
+                args.setdefault("file", eval_item["file"])
+            args = _normalize_eval_args(args)
 
             eval_fn = EVAL_FUNCTIONS.get(function_name)
             if eval_fn is None:
