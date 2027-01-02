@@ -6,8 +6,8 @@ sent to the sampling backend as token_ids, parsed, and folded into a shared
 TrajectoryManager keyed by session id. finish_session(sid) drains a session's
 trajectory into a list of TraceRecord.
 
-Only /v1/chat/completions is implemented; the Responses API (/v1/responses) is not
-yet supported.
+Only /v1/chat/completions is implemented here; the Responses API (/v1/responses) is
+ResponsesAdapter (responses.py).
 """
 
 import json

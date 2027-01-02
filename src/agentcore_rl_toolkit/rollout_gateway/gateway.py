@@ -18,6 +18,7 @@ from aiohttp import web
 from .adapters.anthropic import AnthropicAdapter
 from .adapters.common import BaseAdapter, _health
 from .adapters.openai import OpenAIAdapter
+from .adapters.responses import ResponsesAdapter
 from .linear import LinearHealer, make_healer
 from .render import Renderer
 from .sampling_backends.base import SamplingBackend, supports_top_logprobs
@@ -28,6 +29,7 @@ from .trajectory import TrajectoryManager
 _ADAPTER_REGISTRY: dict[str, type[BaseAdapter]] = {
     "openai": OpenAIAdapter,
     "anthropic": AnthropicAdapter,
+    "responses": ResponsesAdapter,
 }
 
 
@@ -39,8 +41,8 @@ class RolloutGateway:
         renderer: the tokenization authority (render prompts / parse responses).
         tokenizer: HF tokenizer used only to decode trained tails into ``.response``
             in ``finish_session`` (the manager itself is tokenizer-free). Optional.
-        adapters: which wire protocols to mount — names ("openai", "anthropic") or
-            ``BaseAdapter`` subclasses. Defaults to both.
+        adapters: which wire protocols to mount — names ("openai", "anthropic",
+            "responses") or ``BaseAdapter`` subclasses. Defaults to all three.
         max_turns_per_sid / debug_callback: forwarded to the adapters.
         history_mode: ``"linear"`` (default) or ``"tree"``. In linear mode the gateway
             heals re-tokenization drift at generation time via one shared ``LinearHealer``
@@ -79,7 +81,7 @@ class RolloutGateway:
         self.app.router.add_get("/healthz", _health)
         self.app.router.add_get("/v1/models", _health)
 
-        adapter_specs = adapters if adapters is not None else ["openai", "anthropic"]
+        adapter_specs = adapters if adapters is not None else ["openai", "anthropic", "responses"]
         self.adapters: list[BaseAdapter] = []
         for spec in adapter_specs:
             cls = _ADAPTER_REGISTRY[spec] if isinstance(spec, str) else spec

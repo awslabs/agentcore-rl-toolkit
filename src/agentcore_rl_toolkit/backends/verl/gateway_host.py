@@ -93,7 +93,7 @@ def get_or_start_gateway(
         if _HANDLE is not None:
             return _HANDLE
 
-        adapter_names: list = list(adapters) if adapters else ["openai", "anthropic"]
+        adapter_names: list = list(adapters) if adapters else ["openai", "anthropic", "responses"]
         backend = VerlSamplingBackend(server_manager)
         gateway = RolloutGateway(
             backend=backend,
