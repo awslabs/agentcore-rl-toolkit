@@ -1,7 +1,8 @@
-"""``run_one_rollout`` unit tests: the ``_config`` payload sent to an AgentCoreRuntimeApp
+"""Dataset loading and ``run_one_rollout`` unit tests: the ``_config`` payload sent to an AgentCoreRuntimeApp
 agent, scalar reward extraction, and zero reward on agent failure or timeout."""
 
 import asyncio
+import json
 
 import pytest
 
@@ -69,6 +70,26 @@ def run(monkeypatch, behavior, max_rollout_time=5.0):
         )
     )
     return records, reward, result, gateway, session.tasks
+
+
+@pytest.mark.parametrize("suffix", ["parquet", "jsonl"])
+def test_load_dataset_returns_payloads_verbatim(tmp_path, suffix):
+    payloads = [
+        {"prompt": "q1", "choices": ["a", "b"], "meta": {"tags": ["x"], "depth": 1}, "turns": [{"role": "user"}]},
+        {"prompt": "q2", "choices": [], "meta": {"tags": [], "depth": 2}, "turns": []},
+    ]
+    rows = [{"payload": payload} for payload in payloads]
+    path = tmp_path / f"train.{suffix}"
+    if suffix == "parquet":
+        pytest.importorskip("pyarrow")
+        pytest.importorskip("pandas").DataFrame(rows).to_parquet(path)
+    else:
+        path.write_text("\n".join(json.dumps(row) for row in rows))
+
+    loaded = rollout.load_dataset(str(path))
+
+    # Each payload becomes an ACR invoke body, so it must survive JSON unchanged.
+    assert json.loads(json.dumps(loaded)) == payloads
 
 
 def test_sends_config_and_returns_scalar_reward(monkeypatch):
