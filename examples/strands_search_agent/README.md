@@ -10,9 +10,10 @@ package holds the shared web tools (`search_agent/web.py`: the AgentCore Gateway
 | [HSCodeComp](https://github.com/AIDC-AI/Marco-Search-Agent/tree/main/Marco-DeepResearch-Family/HSCodeComp) | Classify an e-commerce product listing into its 10-digit US HTS code | `apps/hscodecomp.py` |
 | [SealQA](https://huggingface.co/datasets/vtllms/sealqa) (Seal-Hard) | Answer fact-seeking questions whose web search results conflict or mislead | `apps/sealqa.py` |
 | [LiveBrowseComp](https://huggingface.co/datasets/Forival/LiveBrowseComp) | Identify the one entity that a set of obscure clues describes | `apps/livebrowsecomp.py` |
+| [WideSearch](https://github.com/ByteDance-Seed/WideSearch) | Collect every entity of a set, with its attributes, into one table | `apps/widesearch.py` |
 
 The package contains agent code, prompts, and deployment and training recipes. Public reference data (the HTS tables,
-the SealQA and LiveBrowseComp tasks) is downloaded from its upstream source. Training datasets, HSCodeComp's evaluation
+the SealQA, LiveBrowseComp and WideSearch tasks) is downloaded from its upstream source. Training datasets, HSCodeComp's evaluation
 tasks and model checkpoints are supplied separately.
 
 ## Install
@@ -154,6 +155,47 @@ the 50-task sample (1 attempt, on AgentCore Runtime, run before the agents share
 | Claude Opus 5 (high) | 36% |
 | GPT-6 Astra (high) | 48% |
 
+## WideSearch
+
+[WideSearch](https://github.com/ByteDance-Seed/WideSearch) (the 100 English tasks): each query asks for every entity of
+a set with its attributes, as one Markdown table (e.g. the GDP growth of every Sub-Saharan African country for
+2022-2024). The agent follows the official protocol: its system prompt and tools (`search_global`, `text_browser_view`),
+50 turns, 256K context, and one forced answer when the turns run out. The reward is the official evaluation's item F1;
+row F1 and success (the whole table correct) are reported too. Pages of the benchmark and its paper are blocked.
+
+Differences from the official setup: Claude Sonnet 4.5 as the judge (officially GPT-4.1), at most 25 results per search,
+no effect of `summary_type` and `use_english`, and pages summarized by gpt-oss-120b.
+
+```bash
+uv pip install -e ".[widesearch]"
+python -m search_agent.widesearch.tasks data/widesearch/tasks.jsonl
+python test_local.py --benchmark widesearch --tasks data/widesearch/tasks.jsonl --model_id us.anthropic.claude-opus-5 \
+  --bedrock_fields '{"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}}'
+```
+
+Deploy and evaluate as for SealQA, with `--name widesearch` and `"SEARCH_AGENT_APP":"widesearch"`; the execution role
+also needs access to the judge. On the 50-task sample (1 attempt, on AgentCore Runtime, run before the move into this
+package):
+
+| Model | Item F1 | Row F1 | Success |
+|---|---|---|---|
+| Claude Opus 5 (high) | 0.68 | 0.44 | 12% |
+| GPT-6 Astra (high) | 0.64 | 0.42 | 12% |
+
+## Wikipedia from local dumps
+
+Wikipedia is fetched live by default, and often refuses AgentCore Runtime's addresses (HTTP 403); the agent then sees
+the error, as for any page it cannot open. `services/wikipedia/` serves it from
+[Kiwix](https://download.kiwix.org/zim/wikipedia/) ZIM dumps instead, for all the agents. Run it on a host in the
+runtime's VPC, bound to the host's private address, with a security group that admits only the runtime:
+
+```bash
+uv pip install -e ".[wikipedia]"
+python services/wikipedia/serve.py --host PRIVATE_IP --zim en=/data/wikipedia_en_all_maxi_2026-08.zim
+```
+
+and deploy with `"WIKIPEDIA_SERVICE_URL":"http://PRIVATE_IP:18732"`. Languages without a dump are fetched live.
+
 ## Layout
 
 ```
@@ -176,6 +218,12 @@ src/search_agent/sealqa/
   agent.py, tools.py, reward.py    the agent (no system prompt), search and visit, the official grader
   models.py, tasks.py              the typed payload; the tasks from Hugging Face (pinned revision)
   prompts/grader_template.txt      the official grader template
+src/search_agent/widesearch/
+  agent.py, tools.py, reward.py    the official protocol ([Max Step] turn), its two tools, the official evaluation
+  models.py, tasks.py              the typed payload; the tasks and gold tables from Hugging Face (pinned revision)
+  official_eval/                   the official evaluation (vendored), with the judge on Bedrock (llm.py)
+  prompts/                         the official system prompt and tool schemas
+services/wikipedia/                the optional Wikipedia service, from local dumps
 evaluate.py                        evaluation on AgentCore Runtime
 test_local.py                      local run, without AgentCore Runtime
 tests/                             the tools' leakage control and withholding (python -m pytest tests)

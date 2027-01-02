@@ -16,7 +16,7 @@ ENV UV_SYSTEM_PYTHON=1 \
 
 COPY pyproject.toml README.md ./
 COPY src/ src/
-RUN uv pip install . aws-opentelemetry-distro==0.22.0
+RUN uv pip install ".[widesearch]" aws-opentelemetry-distro==0.22.0
 
 # The HTS tables (about 23 MB), pinned and sha256-checked
 RUN python -m search_agent.hscodecomp.download_hts /app/data/hscodecomp/hts

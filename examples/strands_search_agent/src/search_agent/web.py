@@ -4,8 +4,9 @@ agent's goal by a fixed model (gpt-oss-120b on Bedrock, reasoning dropped; the s
 the same for every model).
 
 Wikipedia is fetched live unless WIKIPEDIA_SERVICE_URL names a service that serves it from local dumps
-(GET <service>/fetch?url=<url> -> {"text"}; 404 for a language without a dump, then fetched live). Wikimedia sites,
-which answer bursts with 403 or 429, get a descriptive User-Agent and two retries; other sites, four retries on 429.
+(services/wikipedia/) (GET <service>/fetch?url=<url> -> {"text"}; 404 for a language without a dump, then fetched live).
+Wikimedia sites, which answer bursts with 403 or 429, get a descriptive User-Agent and two retries; other sites, four
+retries on 429.
 
 A throttled search (HTTP 429, or the search service's 429 text in a 200) is retried with backoff. An unavailable
 gateway (unset, unreachable, still throttled, 5xx, a malformed reply) or summarizer raises InfraError, so the app fails
@@ -224,7 +225,11 @@ def fetch_text(url: str, blocked=None) -> str:
             return r.text
     if "html" not in ctype and "text" not in ctype:
         return f"Error: unsupported content type ({ctype})."
-    soup = BeautifulSoup(r.text, "lxml")
+    return html_text(r.text)
+
+
+def html_text(html: str) -> str:
+    soup = BeautifulSoup(html, "lxml")
     for t in soup(["script", "style", "noscript", "nav", "footer", "header"]):
         t.decompose()
     text = re.sub(r"\n{3,}", "\n\n", soup.get_text("\n")).strip()
