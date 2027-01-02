@@ -28,7 +28,8 @@ def load_dataset(path: str) -> list[dict]:
     if path.endswith(".parquet"):
         import pandas as pd
 
-        return pd.read_parquet(path)["payload"].tolist()
+        # The default NumPy backend turns nested lists into ndarrays, which cannot be sent as JSON.
+        return pd.read_parquet(path, dtype_backend="pyarrow")["payload"].tolist()
     import json
 
     payloads = []
