@@ -204,22 +204,22 @@ class RolloutFuture:
         response = self.s3_client.get_object(Bucket=self.s3_bucket, Key=self.result_key)
         return json.loads(response["Body"].read())
 
-    async def _async_poll(self) -> dict:
-        """Poll until result is ready, using asyncio.sleep for backoff.
-
-        Automatically cancels the ACR session once the result is fetched.
-        """
+    async def _async_wait(self) -> None:
+        """Poll until the result is fetched, using asyncio.sleep for backoff."""
         if self._result is not None:
-            return self._result
+            return
         if self._cancelled:
             raise CancelledError("Future was cancelled")
 
-        while True:
-            if await self.done_async():
-                self._result = await asyncio.to_thread(self._fetch_result)
-                await self.cancel_async()
-                return self._result
+        while not await self.done_async():
             await asyncio.sleep(self._poll_interval)
+        self._result = await asyncio.to_thread(self._fetch_result)
+
+    async def _async_poll(self) -> dict:
+        """Wait for the result, then cancel the ACR session."""
+        await self._async_wait()
+        await self.cancel_async()
+        return self._result
 
     def __await__(self):
         return self._async_poll().__await__()
@@ -231,7 +231,8 @@ class RolloutFuture:
         is fetched, so callers don't need to manage session cleanup.
 
         Args:
-            timeout: Max time to wait in seconds. If None, waits indefinitely.
+            timeout: Max time to wait for the result in seconds, not counting
+                session cleanup. If None, waits indefinitely.
 
         Returns:
             The rollout result dictionary from S3.
@@ -242,7 +243,8 @@ class RolloutFuture:
         """
         try:
             if timeout is not None:
-                return await asyncio.wait_for(self._async_poll(), timeout=timeout)
+                # Cleanup stays outside the deadline so it can't discard a fetched result.
+                await asyncio.wait_for(self._async_wait(), timeout=timeout)
             return await self
         except (TimeoutError, asyncio.TimeoutError):
             await self.cancel_async()

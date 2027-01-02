@@ -154,6 +154,16 @@ async def test_result_async_raises_timeout():
 
 
 @pytest.mark.asyncio
+async def test_result_async_returns_result_when_cleanup_outlasts_timeout():
+    acr = MagicMock()
+    acr.stop_runtime_session.side_effect = lambda **kwargs: time.sleep(0.5)
+    future = _make_future(found=True, session_id="sess-1", agentcore_client=acr, agent_runtime_arn=FAKE_ARN)
+
+    assert await future.result_async(timeout=0.2) == FAKE_RESULT
+    acr.stop_runtime_session.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_result_async_raises_cancelled():
     """result_async raises CancelledError when future was cancelled."""
     future = _make_future(found=False, cancelled=True)
