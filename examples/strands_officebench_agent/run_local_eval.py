@@ -8,6 +8,8 @@ import shutil
 import time
 import traceback
 
+from utils import clear_grading_paths
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -67,13 +69,18 @@ def setup_local_testbed(task_dir):
     os.makedirs(os.path.join(TESTBED_DIR, "calendar"), exist_ok=True)
     os.makedirs(os.path.join(TESTBED_DIR, "emails"), exist_ok=True)
 
+
+def add_grading_files(task_dir):
+    """Add the files that only the grader reads. Call it after the agent is done."""
+    clear_grading_paths(TESTBED_DIR)
+
     # Copy reference/ for evaluate_exact_match
     reference_src = os.path.join(task_dir, "reference")
     if os.path.exists(reference_src):
         shutil.copytree(reference_src, os.path.join(TESTBED_DIR, "reference"))
 
-    # Create cache/ snapshot for evaluate_diff_contain_text
-    data_src = os.path.join(TESTBED_DIR, "data")
+    # Copy the original data to cache/ for evaluate_diff_contain_text
+    data_src = os.path.join(task_dir, "testbed", "data")
     if os.path.exists(data_src) and os.listdir(data_src):
         shutil.copytree(data_src, os.path.join(TESTBED_DIR, "cache", "data"))
 
@@ -152,6 +159,7 @@ def main():
         content = response.message.get("content") or []
         response_text = "".join(block["text"] for block in content if "text" in block)
 
+        add_grading_files(task_dir)
         reward = reward_fn(testbed_dir=TESTBED_DIR, evaluation_config=task_config["evaluation"])
 
         # Collect full conversation history (all messages with tool calls)

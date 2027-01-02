@@ -6,6 +6,8 @@ import logging
 import os
 import shutil
 
+from utils import clear_grading_paths
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -42,18 +44,22 @@ def setup_local_testbed(task_dir: str):
     os.makedirs(os.path.join(TESTBED_DIR, "calendar"), exist_ok=True)
     os.makedirs(os.path.join(TESTBED_DIR, "emails"), exist_ok=True)
 
+
+def add_grading_files(task_dir: str):
+    """Add the files that only the grader reads. Call it after the agent is done."""
+    clear_grading_paths(TESTBED_DIR)
+
     # Copy reference/ files for evaluate_exact_match
     reference_src = os.path.join(task_dir, "reference")
     if os.path.exists(reference_src):
         shutil.copytree(reference_src, os.path.join(TESTBED_DIR, "reference"))
         logger.info(f"Copied reference/ from {reference_src}")
 
-    # Create cache/ snapshot of original data for evaluate_diff_contain_text
-    data_src = os.path.join(TESTBED_DIR, "data")
+    # Copy the original data to cache/ for evaluate_diff_contain_text
+    data_src = os.path.join(task_dir, "testbed", "data")
     if os.path.exists(data_src) and os.listdir(data_src):
-        cache_data_dir = os.path.join(TESTBED_DIR, "cache", "data")
-        shutil.copytree(data_src, cache_data_dir)
-        logger.info("Created cache/ snapshot of original data")
+        shutil.copytree(data_src, os.path.join(TESTBED_DIR, "cache", "data"))
+        logger.info("Copied the original data to cache/")
 
 
 def main():
@@ -117,6 +123,7 @@ def main():
     logger.info(f"Agent response: {response_text}")
 
     reward_fn = OfficeBenchReward()
+    add_grading_files(task_dir)
     reward = reward_fn(testbed_dir=TESTBED_DIR, evaluation_config=task_config["evaluation"])
     logger.info(f"Reward: {reward}")
 
