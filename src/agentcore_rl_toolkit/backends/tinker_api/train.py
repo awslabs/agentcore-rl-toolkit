@@ -20,6 +20,7 @@ from aiohttp import web
 from pydantic import ValidationError
 from transformers import AutoTokenizer
 
+from agentcore_rl_toolkit.backends.metrics import MetricsBackend, resolve_backend, start_metrics
 from agentcore_rl_toolkit.concurrency.rate_limiter import LocalRateLimiter, RateLimiter
 from agentcore_rl_toolkit.rollout_gateway import BaseTrace, HfTemplateRenderer
 from agentcore_rl_toolkit.rollout_gateway.gateway import RolloutGateway
@@ -68,6 +69,7 @@ class Config:
     wandb_project: str | None = None
     wandb_entity: str | None = None
     exp_id: str = dataclasses.field(default_factory=lambda: f"tinker-{uuid.uuid4().hex[:12]}")
+    metrics_backend: MetricsBackend | None = None
 
     def __post_init__(self):
         if self.steps < 1 or self.batch_size < 1 or self.group_size < 2:
@@ -308,6 +310,7 @@ async def update_policy(training_client, datums, learning_rate: float):
 
 
 async def train(config: Config):
+    metrics_backend = resolve_backend(config.metrics_backend, config.wandb_project)
     output = Path(config.output_dir)
     output.mkdir(parents=True, exist_ok=True)
     with (output / "config.json").open("x") as stream:
@@ -328,7 +331,7 @@ async def train(config: Config):
     gateway = RolloutGateway(backend=backend, renderer=renderer, tokenizer=tokenizer, history_mode=config.history_mode)
     runner = web.AppRunner(gateway.app, handler_cancellation=True, access_log_class=FilteredAccessLogger)
     await runner.setup()
-    wandb_run = None
+    tracker = None
     # Shared Runtime API budget for this training run.
     request_rate_limiter = LocalRateLimiter(100)
     client = AgentCoreHttpClient(
@@ -341,21 +344,7 @@ async def train(config: Config):
         bound_port = runner.addresses[0][1]
         gateway_url = f"http://{config.gateway_host}:{bound_port}/v1"
         logger.info("Gateway listening on %s", gateway_url)
-        if config.wandb_project:
-            import wandb
-
-            wandb_run = wandb.init(
-                project=config.wandb_project,
-                entity=config.wandb_entity,
-                name=config.exp_id,
-                config=dataclasses.asdict(config),
-                dir=str(output),
-            )
-            # Training and evaluation publish independently, using the same
-            # training-step axis rather than reusing an already committed _step.
-            wandb_run.define_metric("step")
-            wandb_run.define_metric("*", step_metric="step")
-            (output / "wandb-url.txt").write_text(wandb_run.url + "\n")
+        tracker = start_metrics(metrics_backend, config, config.exp_id, output=output)
 
         if evaluation_payloads:
             metrics = await evaluate(
@@ -369,8 +358,8 @@ async def train(config: Config):
             )
             (output / "evaluation-before.json").write_text(json.dumps(metrics) + "\n")
             logger.info("Initial evaluation: %s", json.dumps(metrics))
-            if wandb_run:
-                wandb_run.log({"step": 0, **metrics})
+            if tracker:
+                tracker.log(metrics, step=0)
 
         for step in range(config.steps):
             start = time.monotonic()
@@ -405,16 +394,15 @@ async def train(config: Config):
             with (output / "metrics.jsonl").open("a") as stream:
                 stream.write(json.dumps(metrics) + "\n")
             logger.info("Batch metrics: %s", json.dumps(metrics))
-            if wandb_run:
-                wandb_run.log(metrics)
+            if tracker:
+                tracker.log(metrics, step=completed)
             if completed % config.checkpoint_interval == 0 or completed == config.steps:
                 suffix = "final" if completed == config.steps else f"step-{completed:04d}"
                 checkpoint_path = await save_checkpoint(
                     training_client, output, f"{config.exp_id}-{suffix}", completed, updates
                 )
-                if wandb_run:
-                    wandb_run.summary["checkpoint_path"] = checkpoint_path
-                    wandb_run.summary["optimizer_steps"] = updates
+                if tracker:
+                    tracker.checkpoint(checkpoint_path, updates)
             if evaluation_payloads and (completed % config.evaluation_interval == 0 or completed == config.steps):
                 evaluation_metrics = await evaluate(
                     config,
@@ -425,21 +413,21 @@ async def train(config: Config):
                     base_url=gateway_url,
                     session_rate_limiter=session_rate_limiter,
                 )
-                if wandb_run:
-                    wandb_run.log({"step": completed, **evaluation_metrics})
+                if tracker:
+                    tracker.log(evaluation_metrics, step=completed)
 
     except BaseException:
-        if wandb_run:
-            wandb_run.finish(exit_code=1)
-            wandb_run = None
+        if tracker:
+            tracker.finish(failed=True)
+            tracker = None
         raise
     finally:
         try:
             await client.aclose()
         finally:
             await runner.cleanup()
-        if wandb_run:
-            wandb_run.finish()
+        if tracker:
+            tracker.finish()
 
 
 def main():

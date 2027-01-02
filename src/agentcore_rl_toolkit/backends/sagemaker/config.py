@@ -3,6 +3,8 @@ from typing import Literal, TypeVar
 
 import yaml
 
+from agentcore_rl_toolkit.backends.metrics import MetricsBackend
+
 
 @dataclass
 class Config:
@@ -60,6 +62,7 @@ class Config:
     wandb_project: str = ""
     wandb_run_name: str = ""
     rollout_log_path: str = ""  # JSONL file for per-rollout diagnostics; auto-named if empty
+    metrics_backend: MetricsBackend | None = None
 
 
 ConfigT = TypeVar("ConfigT", bound=Config)

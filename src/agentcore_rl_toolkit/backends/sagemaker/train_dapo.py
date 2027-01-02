@@ -29,10 +29,11 @@ from typing import Any
 import numpy as np
 from sagemaker.train.training_session import AdamParams, ServiceClient
 
+from agentcore_rl_toolkit.backends.metrics import resolve_backend, start_metrics
 from agentcore_rl_toolkit.backends.sagemaker.config import Config, load_config
 from agentcore_rl_toolkit.backends.sagemaker.datum import trace_record_to_datum
 from agentcore_rl_toolkit.backends.sagemaker.rollout import load_dataset, local_ip, run_one_rollout
-from agentcore_rl_toolkit.backends.sagemaker.train_grpo import _init_wandb, compute_grpo_advantages
+from agentcore_rl_toolkit.backends.sagemaker.train_grpo import compute_grpo_advantages
 from agentcore_rl_toolkit.concurrency.rate_limiter import LocalRateLimiter
 from agentcore_rl_toolkit.rollout_gateway import HfTemplateRenderer, TraceRecord
 from agentcore_rl_toolkit.rollout_gateway.gateway import RolloutGateway
@@ -123,6 +124,7 @@ async def sample_informative_groups(
 
 
 async def train(config: DapoConfig) -> None:
+    metrics_backend = resolve_backend(config.metrics_backend, config.wandb_project)
     if not config.dataset_path:
         raise ValueError("dataset_path is required")
 
@@ -184,9 +186,10 @@ async def train(config: DapoConfig) -> None:
 
     gateway: ThreadedGatewayServer | None = None
     rollout_client: AgentCoreHttpClient | None = None
-    wandb_run: Any = None
+    tracker = None
+    failed = False
     try:
-        wandb_run = _init_wandb(config, tc.training_session_name)
+        tracker = start_metrics(metrics_backend, config, tc.training_session_name)
 
         tokenizer = tc.get_tokenizer()
         backend = SageMakerSdkBackend(tc.create_sampling_client())
@@ -251,8 +254,8 @@ async def train(config: DapoConfig) -> None:
             scores = [reward for _, reward, _ in results]
             acc = float(np.mean(scores))
             logger.info("  eval/accuracy=%.4f (n=%d, step=%d)", acc, len(scores), step)
-            if wandb_run:
-                wandb_run.log({"eval/accuracy": acc, "eval/n": len(scores)}, step=step)
+            if tracker:
+                tracker.log({"eval/accuracy": acc, "eval/n": len(scores)}, step=step)
 
         global_step = 0
         last_eval_step: int | None = None  # step of the latest eval; decides whether a final eval is needed
@@ -308,10 +311,8 @@ async def train(config: DapoConfig) -> None:
 
                 if all_groups is None:
                     logger.info("  Epoch %d ran out of prompts during dynamic sampling.", epoch)
-                    if wandb_run:
-                        wandb_run.log(
-                            {k: v for k, v in metrics.items() if k not in ("step", "epoch")}, step=global_step
-                        )
+                    if tracker:
+                        tracker.log({k: v for k, v in metrics.items() if k not in ("step", "epoch")}, step=global_step)
                     break
 
                 # --- advantage + datums ---
@@ -344,8 +345,8 @@ async def train(config: DapoConfig) -> None:
                 metrics["timestamp"] = datetime.now().isoformat()
                 metrics.update({f"train/{k}": v for k, v in fwd_bwd_result.metrics.items()})
                 logger.info("  step=%d  reward=%.4f", global_step, metrics["sampler/mean_reward"])
-                if wandb_run:
-                    wandb_run.log(
+                if tracker:
+                    tracker.log(
                         {k: v for k, v in metrics.items() if k not in ("step", "epoch", "timestamp")}, step=global_step
                     )
 
@@ -375,14 +376,17 @@ async def train(config: DapoConfig) -> None:
                 lambda: tc.save_weights_for_sampler(description="final weights").result(timeout=config.train_op_timeout)
             )
             logger.info("Inference model package: %s", w.model_package_arn)
+    except BaseException:
+        failed = True
+        raise
     finally:
         tc.stop()  # first: nothing may preempt stopping the billing session
         if gateway is not None:
             gateway.shutdown()
         if rollout_client is not None:
             await rollout_client.aclose()
-        if wandb_run:
-            wandb_run.finish()
+        if tracker:
+            tracker.finish(failed=failed)
 
     logger.info("Done.")
 
