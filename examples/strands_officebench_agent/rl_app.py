@@ -10,7 +10,7 @@ from strands.models import BedrockModel
 from strands.models.openai import OpenAIModel
 from strands.vended_tools import make_shell
 from tools import ALL_TOOLS
-from utils import load_task_from_s3, setup_testbed
+from utils import add_grading_files, load_task_from_s3, setup_testbed
 
 from agentcore_rl_toolkit import AgentCoreRuntimeApp
 
@@ -108,6 +108,7 @@ def invoke_agent(payload: dict):
     messages = [{"role": msg.get("role", "unknown"), "content": msg.get("content", [])} for msg in agent.messages]
 
     # Evaluate reward
+    add_grading_files(request.testbed_uri)
     reward = reward_fn(
         testbed_dir="/testbed",
         evaluation_config=task_config["evaluation"],
